@@ -33,6 +33,8 @@ Step-by-step instructions are in the [Install Wiki](https://uac-soft.online/inst
 
 ## License
 
+Licensed under the [MIT License](LICENSE).
+
 Free software. Free as in freedom, FreeDoom and free beer.
 
 ## Development
