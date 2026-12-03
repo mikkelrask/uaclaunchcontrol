@@ -134,7 +134,8 @@ const addon = {
   filePath: 'files/Flashlight.pk3',
   hashValue: 'addon',
   loadOrder: { base: 1, addon: 2 },
-  url: 'https://example.com/flashlight'
+  url: 'https://example.com/flashlight',
+  category: 'asset_pack'
 }
 const sidecar = {
   id: 3,
@@ -152,21 +153,24 @@ const hud = {
   fileName: 'hud.pk3',
   filePath: 'files/hud.pk3',
   hashValue: 'hud',
-  fileType: 'PK3'
+  fileType: 'PK3',
+  category: 'hud'
 }
 const stale = {
   id: 5,
   name: 'Removed during selection',
   fileName: 'old.wad',
   filePath: 'files/old.wad',
-  hashValue: 'old'
+  hashValue: 'old',
+  category: 'mapset'
 }
 const missing = {
   id: 6,
   name: 'Missing dependency example',
   fileName: 'missing.pk3',
   filePath: 'files/missing.pk3',
-  hashValue: 'missing'
+  hashValue: 'missing',
+  category: 'mapset'
 }
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
@@ -299,10 +303,65 @@ app.whenReady().then(async () => {
 
     await click('button', 'Add files')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 6`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
+      ),
+      'Mapset (2)'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="uncategorized"]').textContent.trim()`
+      ),
+      'Uncategorized (1)'
+    )
+    await click(`${picker} [data-category-filter="mapset"]`)
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 2`)
+    await click(`${picker} button`, 'Select visible')
+    await setSearch('Removed')
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${picker} [role="checkbox"]').length`),
+      1
+    )
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('2 selected')
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
+      ),
+      'Mapset (2)',
+      'Search changed collection totals'
+    )
+    await click(`${picker} [data-category-filter="gameplay"]`)
+    await waitFor(
+      `document.querySelector('${picker}').textContent.includes('No mod files match these filters.')`
+    )
+    await setSearch('')
+    await check(1)
+    await click(`${picker} [data-category-filter="uncategorized"]`)
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 1`)
+    await check(3)
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('4 selected')
+    )
+    await click(`${picker} [data-category-filter="mapset"]`)
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('${picker} [role="checkbox"][data-state="checked"]').length`
+      ),
+      2,
+      'Switching categories lost selections'
+    )
+    await click(`${picker} [data-category-filter="all"]`)
+    await click(`${picker} button`, 'Clear selection')
+    await click(`${picker} [data-category-filter="asset_pack"]`)
     await setSearch('flash')
     await check(2)
+    await click(`${picker} [data-category-filter="uncategorized"]`)
     await setSearch('compatibility')
     await check(3)
+    await click(`${picker} [data-category-filter="all"]`)
     await setSearch('no matching file')
     await waitFor(`document.querySelector('${picker}').textContent.includes('No mod files match')`)
     assert(
@@ -347,6 +406,13 @@ app.whenReady().then(async () => {
       ),
       true
     )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="all"]').getAttribute('aria-pressed')`
+      ),
+      'true',
+      'Reopening retained the category filter'
+    )
     await setSearch('HUD')
     await click(`${picker} button`, 'Select visible')
     await click(`${picker} button`, 'Cancel')
@@ -372,6 +438,13 @@ app.whenReady().then(async () => {
     await click(`${picker} button`, 'Add selected (1)')
     await waitFor(`!!document.querySelector('${picker} [role="alert"]')`)
     await waitFor(`!document.querySelector('${picker} [data-mod-file-id="5"]')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
+      ),
+      'Mapset (1)',
+      'Stale-entry refresh did not update category counts'
+    )
     assert(
       (await evaluate(`document.querySelector('${picker}').textContent`)).includes('0 selected')
     )
@@ -426,6 +499,65 @@ app.whenReady().then(async () => {
     await key('Escape')
     await waitFor(`!document.querySelector('${picker}')`)
 
+    // Exercise browsing at the size of a substantial existing collection.
+    const categories = [
+      'total_conversion',
+      'expansion',
+      'weapon',
+      'mapset',
+      'asset_pack',
+      'gameplay',
+      'hud',
+      'other',
+      undefined
+    ]
+    catalog = Array.from({ length: 294 }, (_, index) => ({
+      id: 1000 + index,
+      name: `${categories[index % categories.length] || 'Uncategorized'} ${String(index + 1).padStart(3, '0')}`,
+      fileName: `collection-${index + 1}.pk3`,
+      filePath: `files/collection-${index + 1}.pk3`,
+      hashValue: `collection-${index + 1}`,
+      category: categories[index % categories.length]
+    }))
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
+    )
+    await click('button', 'Add files')
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 294`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-category-filter="all"]').textContent.trim()`
+      ),
+      'All (294)'
+    )
+    await click(`${picker} [data-category-filter="mapset"]`)
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 33`)
+    await click(`${picker} button`, 'Select visible')
+    await click(`${picker} [data-category-filter="hud"]`)
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 32`)
+    await check(1006)
+    await click(`${picker} [data-category-filter="mapset"]`)
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('${picker} [role="checkbox"][data-state="checked"]').length`
+      ),
+      33
+    )
+    await setSearch('013')
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${picker} [role="checkbox"]').length`),
+      1
+    )
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('34 selected')
+    )
+    await setSearch('')
+    await capture('category-filters-294')
+    await key('Escape')
+    await waitFor(`!document.querySelector('${picker}')`)
+
     catalog = []
     await window.loadFile(renderer)
     await evaluate("location.hash = '/install'")
@@ -442,7 +574,7 @@ app.whenReady().then(async () => {
     )
     assert.equal(errors.length, 0)
     console.log(
-      'Protocol bulk-selection smoke passed: search, selection order, dependencies, metadata, deduplication, cancellation, stale-selection recovery, native browse, and save.'
+      'Protocol bulk-selection smoke passed: category counts, selections across categories and search, a 294-file collection, selection order, dependencies, metadata, cancellation, stale-selection recovery, native browse, and save.'
     )
     if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
     clearTimeout(deadline)

@@ -717,5 +717,9 @@
   "install.picker.cancel": "Cancel",
   "install.picker.addSelected": "Add selected ({count})",
   "install.selector.addFiles": "Add files",
-  "install.selector.noModFilesAddedClickAddFilesToBegin": "No mod files added. Click \"Add files\" to begin."
+  "install.selector.noModFilesAddedClickAddFilesToBegin": "No mod files added. Click \"Add files\" to begin.",
+  "install.picker.allCategories": "All",
+  "install.picker.uncategorized": "Uncategorized",
+  "install.picker.categoryFilters": "Filter by category",
+  "install.picker.noFilterResults": "No mod files match these filters."
 }

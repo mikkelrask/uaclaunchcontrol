@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslate } from '@tolgee/react'
 import { FolderOpenIcon, Loader2, Search } from 'lucide-react'
 import type { IModFile } from '@shared/schema'
+import { CATEGORIES } from '@shared/categories'
 import { isSameModFile } from '@shared/mod-file-selection'
 import { api } from '@/api'
 import { useToast } from '@/hooks/use-toast'
@@ -39,6 +40,7 @@ export function ModFilePicker({
   const { toast } = useToast()
   const id = useId()
   const [search, setSearch] = useState('')
+  const [category, setCategory] = useState('all')
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [isAdding, setIsAdding] = useState(false)
   const [addFailed, setAddFailed] = useState(false)
@@ -56,6 +58,7 @@ export function ModFilePicker({
   useEffect(() => {
     if (!open) {
       setSearch('')
+      setCategory('all')
       setSelectedIds([])
       setAddFailed(false)
     }
@@ -74,10 +77,41 @@ export function ModFilePicker({
     })
   }, [catalog, existingFiles, isLoading, isError])
 
+  useEffect(() => {
+    if (
+      category !== 'all' &&
+      !catalog.some((file) => (file.category || 'uncategorized') === category)
+    ) {
+      setCategory('all')
+    }
+  }, [catalog, category])
+
+  // Counts describe the whole collection, independent of the current search.
+  const categoryCounts = new Map<string, number>()
+  for (const file of catalog) {
+    const key = file.category || 'uncategorized'
+    categoryCounts.set(key, (categoryCounts.get(key) || 0) + 1)
+  }
+  const categories = [...new Set([...CATEGORIES, ...categoryCounts.keys()])].filter((key) =>
+    categoryCounts.has(key)
+  )
+  const categoryFilters = [
+    { key: 'all', label: t('install.picker.allCategories', 'All'), count: catalog.length },
+    ...categories.map((key) => ({
+      key,
+      label:
+        key === 'uncategorized'
+          ? t('install.picker.uncategorized', 'Uncategorized')
+          : getCategoryLabel(key),
+      count: categoryCounts.get(key)!
+    }))
+  ]
+
   const alreadyAdded = (file: IModFile): boolean =>
     existingFiles.some((existing) => isSameModFile(existing, file))
   const query = search.trim().toLocaleLowerCase()
   const visibleFiles = catalog
+    .filter((file) => category === 'all' || (file.category || 'uncategorized') === category)
     .filter((file) =>
       [file.name, file.fileName, file.version, file.category && getCategoryLabel(file.category)]
         .filter(Boolean)
@@ -140,6 +174,32 @@ export function ModFilePicker({
           />
         </div>
 
+        <div
+          role="group"
+          aria-label={t('install.picker.categoryFilters', 'Filter by category')}
+          className="flex flex-wrap gap-2 shrink-0 max-h-32 overflow-y-auto"
+        >
+          {categoryFilters.map((filter) => (
+            <Button
+              key={filter.key}
+              type="button"
+              size="sm"
+              variant="outline"
+              data-category-filter={filter.key}
+              aria-pressed={category === filter.key}
+              disabled={isAdding || isLoading || isError}
+              onClick={() => setCategory(filter.key)}
+              className={
+                category === filter.key
+                  ? 'bg-accent-highlight text-foreground border-accent-highlight hover:bg-accent-highlight/90'
+                  : 'bg-app-secondary text-app-secondary border-app hover:bg-app-hover'
+              }
+            >
+              {filter.label} ({filter.count})
+            </Button>
+          ))}
+        </div>
+
         <div className="flex items-center justify-between gap-2 text-sm shrink-0">
           <span aria-live="polite" className="text-app-secondary">
             {t('install.picker.selectedCount', '{count} selected', { count: selectedIds.length })}
@@ -195,7 +255,7 @@ export function ModFilePicker({
                     'install.picker.empty',
                     'Your catalogue is empty. Add a file from disk to get started.'
                   )
-                : t('install.picker.noResults', 'No mod files match your search.')}
+                : t('install.picker.noFilterResults', 'No mod files match these filters.')}
             </p>
           ) : (
             visibleFiles.map((file) => {
