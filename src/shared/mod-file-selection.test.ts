@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { IModFile } from './schema'
 import {
   appendProtocolFiles,
+  hydrateMissingProtocolFiles,
   modFileSelectionSchema,
   resolveModFileSelection
 } from './mod-file-selection'
@@ -33,6 +34,27 @@ const patch: IModFile = {
 const catalog = [base, addon, patch]
 
 describe('mod file selection', () => {
+  it('hydrates a missing import in place without dropping config or download metadata', () => {
+    const missing = { id: 99, hashValue: base.hashValue, name: 'Protocol label', filePath: '' }
+    const current = [patch, missing]
+    const hydrated = hydrateMissingProtocolFiles(current, [base])
+    expect(hydrated[0]).toBe(patch)
+    expect(hydrated[1]).toEqual({ ...base, name: 'Protocol label' })
+    expect(appendProtocolFiles(hydrated, [base, addon])).toHaveLength(3)
+    expect(missing.filePath).toBe('')
+  })
+
+  it('does not hydrate a different hash just because the filenames match', () => {
+    const current = [
+      { id: 99, hashValue: 'required-version', fileName: base.fileName, filePath: '' }
+    ]
+    expect(hydrateMissingProtocolFiles(current, [base])).toBe(current)
+  })
+
+  it('can locate legacy unhashed entries by filename', () => {
+    const current = [{ id: 99, fileName: base.fileName, filePath: '' }]
+    expect(hydrateMissingProtocolFiles(current, [base])[0].filePath).toBe(base.filePath)
+  })
   it('expands configured order and shared dependencies once, preserving full metadata', () => {
     const result = resolveModFileSelection(catalog, [2, 3, 1, 2])
     expect(result.files.map((file) => file.id)).toEqual([1, 2, 3])

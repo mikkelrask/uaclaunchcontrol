@@ -63,6 +63,11 @@ export function useCatalogAdd({
     setLastLookupData(null)
   }
 
+  const resetAddForm = (): void => {
+    setAddForm(EMPTY_ADD_FORM)
+    resetLookupState()
+  }
+
   const addRequiredMods = useRequiredModsActions(
     addForm.loadOrder,
     (updater) =>
@@ -572,6 +577,7 @@ export function useCatalogAdd({
     handleBrowseFile,
     handleBrowseConfigFile,
     handleClearConfigFile,
-    resetLookupState
+    resetLookupState,
+    resetAddForm
   }
 }

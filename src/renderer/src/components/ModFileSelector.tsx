@@ -22,33 +22,17 @@ import {
 } from 'lucide-react'
 import { isInAppDownloadUrl } from '@shared/mod-download-url'
 import type { IModFile } from '@shared/schema'
-import { appendProtocolFiles, resolveModFileSelection } from '@shared/mod-file-selection'
+import {
+  appendProtocolFiles,
+  resolveModFileSelection,
+  hydrateMissingProtocolFiles
+} from '@shared/mod-file-selection'
+import { useProtocolFileImport } from '@/hooks/useProtocolFileImport'
 import { ModFilePicker } from '@/components/ModFilePicker'
 import { notifyMissingSelectionDependencies } from '@/lib/install/catalogSelection'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/api'
-import { debug } from '@shared/debug'
 import type { FileReorderHandlers } from '@/hooks/useFileReorder'
-
-import { createLogger } from '@shared/logger'
-
-const log = createLogger('ModFileSelectorx')
-let _nextTempId = Date.now()
-
-/** True if `candidate` (matched by hash, falling back to path) already exists
- *  elsewhere in `files` — used to keep the same mod from being added twice. */
-function isDuplicateFile(
-  files: IModFile[],
-  excludeIndex: number,
-  candidate: { hashValue?: string; filePath?: string }
-): boolean {
-  return files.some((f, i) => {
-    if (i === excludeIndex) return false
-    if (candidate.hashValue && f.hashValue) return f.hashValue === candidate.hashValue
-    if (candidate.filePath && f.filePath) return f.filePath === candidate.filePath
-    return false
-  })
-}
 
 interface ModFileSelectorProps {
   value: IModFile[]
@@ -72,42 +56,20 @@ export function ModFileSelector({
 
   const { toast } = useToast()
   const [pickerOpen, setPickerOpen] = useState(false)
-  const { data: catalogFiles = [], refetch: loadCatalogFiles } = useQuery({
+  const { data: catalogFiles = [] } = useQuery({
     queryKey: ['/api/mod-files/catalog'],
     queryFn: () => api.getModFileCatalog()
   })
 
   const selectableFiles = catalogFiles.filter((f) => !f.sidecarOnly)
 
-  // Re-hydrate entries that lost their path (e.g. a missing file re-downloaded
-  // via its open-link icon): once the catalog refreshes, fill empty filePath,
-  // url and registry metadata (name/version/category) from the matching
-  // catalog entry. Never overwrites existing values.
+  const diskImport = useProtocolFileImport((selected) =>
+    onChange(appendProtocolFiles(hydrateMissingProtocolFiles(value, selected), selected))
+  )
+
   useEffect(() => {
-    if (catalogFiles.length === 0) return
-    let changed = false
-    const updated = value.map((f) => {
-      if (f.filePath) return f
-      const match = catalogFiles.find(
-        (c) => (f.hashValue && c.hashValue === f.hashValue) || c.fileName === f.fileName
-      )
-      if (!match || !match.filePath) return f
-      changed = true
-      return {
-        ...f,
-        // Adopt the real catalog id — rows created from imports/downloads
-        // carry a temp id (Date.now()+random) that updateInCatalog would
-        // otherwise 404 on at protocol create.
-        id: match.id ?? f.id,
-        filePath: match.filePath,
-        url: f.url || match.url || '',
-        name: f.name || match.name || '',
-        version: f.version || match.version || '',
-        category: f.category || match.category || '',
-        sidecarOnly: f.sidecarOnly ?? match.sidecarOnly ?? false
-      }
-    })
-    if (changed) onChange(updated)
+    const hydrated = hydrateMissingProtocolFiles(value, catalogFiles)
+    if (hydrated !== value) onChange(hydrated)
   }, [catalogFiles, value, onChange])
 
   const handleRemoveFile = (index: number): void => {
@@ -191,147 +153,7 @@ export function ModFileSelector({
   }
 
   const handleBrowseFile = async (index?: number): Promise<void> => {
-    const { t } = getTranslate('desktop')
-
-    try {
-      const result = await api.showOpenDialog({
-        title: t('install.selector.selectModFile', 'Select Mod File'),
-        properties: ['openFile'],
-        filters: [
-          {
-            name: t('install.selector.doomFiles', 'DOOM Files'),
-            extensions: ['wad', 'pk3', 'ipk3', 'deh', 'bex', 'zip']
-          }
-        ]
-      })
-
-      if (!result.canceled && result.filePaths.length > 0) {
-        const selectedFilePath = result.filePaths[0]
-        const fileName =
-          selectedFilePath.split(/[\\/]/).pop() ||
-          t('install.selector.noFileSelected', 'No file selected')
-
-        const extension = fileName.split('.').pop()?.toUpperCase() || ''
-        let detectedType = 'WAD'
-        if (extension === 'ZIP') {
-          detectedType = 'ZIP'
-        } else if (extension === 'PK3' || extension === 'IPK3') {
-          detectedType = 'PK3'
-        } else if (extension === 'DEH' || extension === 'BEX') {
-          detectedType = 'DEH'
-        } else if (extension === 'WAD') {
-          detectedType = 'WAD'
-        }
-
-        // Hash the source first: content that is already catalogued is reused
-        // as-is, and never copied into the mods dir a second time.
-        const fileHashValue = await api.computeHash(selectedFilePath)
-
-        let fileToUse: IModFile = {
-          id: ++_nextTempId,
-          filePath: '',
-          fileName: fileName,
-          fileType: detectedType,
-          hashValue: fileHashValue,
-          name: fileName,
-          isRequired: true
-        }
-
-        const existingEntry = fileHashValue
-          ? catalogFiles.find((f) => f.hashValue === fileHashValue)
-          : undefined
-
-        if (existingEntry) {
-          debug(
-            `[DEBUG] Duplicate file detected by hash ${fileHashValue}, using existing catalog entry ${existingEntry.id}`
-          )
-          toast({
-            title: 'SYSTEM: already_in_catalog',
-            description: t(
-              'install.selector.existsInCatalogUsingExistingEntry',
-              '"{name}" exists in catalog. Using existing entry.',
-              { name: String(existingEntry.name) }
-            ),
-            variant: 'default'
-          })
-          fileToUse = existingEntry
-        } else {
-          // Not a duplicate — save to catalog (the server copies the file in)
-          try {
-            const { file: savedCatalogFile } = await api.addToCatalog({
-              name: fileName,
-              filePath: selectedFilePath,
-              fileType: detectedType,
-              fileName: fileName,
-              hashValue: fileHashValue
-            })
-            fileToUse = { ...fileToUse, ...savedCatalogFile }
-            loadCatalogFiles()
-            toast({
-              title: 'SYSTEM: copy_done',
-              description: t(
-                'install.selector.modFileCopiedToYourModsDirectory',
-                'Mod file copied to your mods directory.'
-              ),
-              variant: 'default'
-            })
-          } catch (err: unknown) {
-            log.error('Failed to add to catalog eagerly:', err)
-          }
-        }
-
-        debug('Selected file:', selectedFilePath)
-        debug('File name:', fileName)
-        debug('Detected type:', detectedType)
-
-        const resolvedPath = fileToUse.filePath || selectedFilePath
-        const resolvedHash = fileToUse.hashValue || fileHashValue
-
-        if (
-          isDuplicateFile(value, index ?? -1, { hashValue: resolvedHash, filePath: resolvedPath })
-        ) {
-          toast({
-            title: 'SYSTEM: dupe_skipped',
-            description: t(
-              'install.selector.thatFileIsAlreadyInThisProtocol',
-              'That file is already in this protocol.'
-            ),
-            variant: 'default'
-          })
-          return
-        }
-
-        const newFiles = [...value]
-        const existingRow = index === undefined ? undefined : newFiles[index]
-        const updatedFile: IModFile = {
-          ...existingRow,
-          ...fileToUse,
-          id: fileToUse.id,
-          filePath: resolvedPath,
-          fileName: fileToUse.fileName || fileName,
-          fileType: fileToUse.fileType || detectedType,
-          hashValue: resolvedHash,
-          name: existingRow?.name || fileToUse.name,
-          isRequired: existingRow?.isRequired ?? true
-        }
-        if (index === undefined) newFiles.push(updatedFile)
-        else newFiles[index] = updatedFile
-
-        debug('Updating files with:', newFiles)
-        onChange(newFiles)
-      } else {
-        debug('No file selected or dialog canceled')
-      }
-    } catch (error: unknown) {
-      const err = error as Error
-      log.error('Failed to open file dialog:', error)
-      toast({
-        title: 'FATAL: dialog_err',
-        description:
-          err.message || t('install.selector.failedToOpenFileDialog', 'Failed to open file dialog'),
-        variant: 'destructive'
-      })
-    }
+    await diskImport.browse(index === undefined ? undefined : value[index])
   }
 
   return (
@@ -368,7 +190,12 @@ export function ModFileSelector({
           )}
         </div>
       ) : (
-        <div className="space-y-3" onDragOver={handleDragOver} onDrop={handleDrop}>
+        <div
+          data-testid="protocol-file-list"
+          className="space-y-3"
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+        >
           {value.map((file, index) => {
             const isDragged = draggedIndex === index
             const showPlaceholderBefore = insertionIndex === index && draggedIndex !== index
@@ -507,6 +334,7 @@ export function ModFileSelector({
           )}
         </div>
       )}
+      {diskImport.dialogs}
       <ModFilePicker
         open={pickerOpen}
         onOpenChange={setPickerOpen}

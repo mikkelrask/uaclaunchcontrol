@@ -112,7 +112,7 @@ async function key(keyCode) {
 }
 
 const picker = '[data-testid="mod-file-picker"]'
-const rows = '[data-drag-index]'
+const rows = '[data-testid="protocol-file-list"] [data-drag-index]'
 const base = {
   id: 1,
   name: 'Project Brutality',
@@ -174,6 +174,36 @@ const missing = {
 }
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
+let nextPickerResult = { canceled: true, filePaths: [] }
+const archiveScans = []
+const archiveFiles = [
+  {
+    tempPath: '/fixture/extracted/map.wad',
+    fileName: 'map.wad',
+    relativePath: 'map.wad',
+    fileType: 'WAD',
+    hashValue: 'disk-map',
+    name: 'Disk map',
+    isReferencedByBat: false
+  },
+  {
+    tempPath: '/fixture/extracted/music.pk3',
+    fileName: 'music.pk3',
+    relativePath: 'music.pk3',
+    fileType: 'PK3',
+    hashValue: 'disk-music',
+    name: 'Disk music',
+    isReferencedByBat: false
+  }
+]
+let nextCatalogId = 100
+const storeImportedFile = (file) => {
+  const existing = catalog.find((entry) => entry.hashValue === file.hashValue)
+  if (existing) return { file: existing, existing: true }
+  const created = { ...file, id: nextCatalogId++, filePath: `files/${file.fileName}` }
+  catalog.push(created)
+  return { file: created, existing: false }
+}
 const selections = []
 const writes = []
 const errors = []
@@ -232,6 +262,13 @@ async function check(id) {
   await click(`${picker} [data-mod-file-id="${id}"] [role="checkbox"]`)
 }
 
+async function chooseDisk(filePath) {
+  nextPickerResult = { canceled: false, filePaths: [filePath] }
+  await click('button', 'Add files')
+  await waitFor(`!!document.querySelector('${picker}')`)
+  await click(`${picker} button`, 'Add file from disk')
+}
+
 ipcMain.on('get-first-run', (event) => {
   event.returnValue = false
 })
@@ -258,8 +295,36 @@ app.whenReady().then(async () => {
       else if (url.pathname === '/api/versions') result = versions
       else if (url.pathname === '/api/first-run') result = { isFirstRun: false }
       else if (url.pathname.startsWith('/api/player-data')) result = player
-      else if (url.pathname === '/api/dialog/open') result = { canceled: true, filePaths: [] }
-      else if (url.pathname === '/api/mod-files/catalog' && request.method === 'GET') {
+      else if (url.pathname === '/api/dialog/open') {
+        const options = await request.json()
+        if (!nextPickerResult.canceled) assert(options.filters[0].extensions.includes('zip'))
+        result = nextPickerResult
+        nextPickerResult = { canceled: true, filePaths: [] }
+      } else if (url.pathname === '/api/mod-files/hash') {
+        const { filePath } = await request.json()
+        result = filePath.endsWith('.pk3') ? 'disk-plain' : 'disk-archive'
+      } else if (url.pathname === '/api/mod-files/archive-scan') {
+        const data = await request.json()
+        archiveScans.push(data)
+        result = { tempDir: '/fixture/extracted', supported: archiveFiles, skipped: [] }
+      } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'POST') {
+        const data = await request.json()
+        if (!data.hashValue) data.hashValue = 'disk-archive'
+        writes.push({ path: url.pathname, data })
+        result = storeImportedFile(data)
+      } else if (url.pathname === '/api/mod-files/archive-import') {
+        const data = await request.json()
+        writes.push({ path: url.pathname, data })
+        result = data.filesToImport.map((file) => {
+          const scanned = archiveFiles.find((entry) => entry.tempPath === file.tempPath)
+          return storeImportedFile({
+            ...file,
+            fileName: scanned.fileName,
+            hashValue: scanned.hashValue,
+            fileType: scanned.fileType
+          }).file
+        })
+      } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'GET') {
         status = failCatalog ? 500 : 200
         result = failCatalog ? { message: 'Fixture catalog failure' } : catalog
       } else if (url.pathname === '/api/mod-files/selection') {
@@ -486,6 +551,103 @@ app.whenReady().then(async () => {
       writes.some((write) => write.path === '/api/configs/copy-for-protocol'),
       'Config template was not seeded'
     )
+    // Disk imports must use the regular dialogs, and add only their result to this draft.
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
+    )
+    await chooseDisk('/fixture/modpack.zip')
+    await waitFor(
+      `!!document.querySelector('[data-testid="archive-import-dialog"]')`,
+      'ZIP selection should open the archive import dialog instead of copying the ZIP'
+    )
+    assert.equal(archiveScans.length, 1)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 0)
+    await click('[data-testid="archive-import-dialog"] button', 'Cancel')
+    await waitFor(`!document.querySelector('[data-testid="archive-import-dialog"]')`)
+
+    const archiveDialog = '[data-testid="archive-import-dialog"]'
+    const fileDialog = '[data-testid="mod-file-import-dialog"]'
+    const catalogBeforeImport = catalog.length
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    await check(1)
+    await click(`${picker} button`, 'Add selected (1)')
+    await waitFor(`!document.querySelector('${picker}')`)
+    await chooseDisk('/fixture/modpack.zip')
+    await waitFor(`!!document.querySelector('${archiveDialog}')`)
+    assert.equal(
+      catalog.length,
+      catalogBeforeImport,
+      'Opening import copied a file before confirmation'
+    )
+    await click(`${archiveDialog} [data-drag-index="1"] input[type="checkbox"]`)
+    await capture('archive-import-and-add')
+    await click(`${archiveDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${archiveDialog}')`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+    assert.equal(
+      await evaluate(`document.querySelector('${rows} input').value`),
+      base.name,
+      'Import replaced the existing protocol list'
+    )
+    assert.equal(catalog.length, catalogBeforeImport + 1, 'An unchecked archive entry was imported')
+
+    // A later import can add a remaining file without duplicating previous files.
+    await chooseDisk('/fixture/modpack.zip')
+    await waitFor(`!!document.querySelector('${archiveDialog}')`)
+    await click(`${archiveDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${archiveDialog}')`)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 3)
+    assert.equal(catalog.length, catalogBeforeImport + 2)
+
+    // Keeping a supported archive intact remains an explicit choice.
+    await chooseDisk('/fixture/modpack.zip')
+    await waitFor(`!!document.querySelector('${archiveDialog}')`)
+    await click(`${archiveDialog} input[type="checkbox"]`)
+    await waitFor(`!!document.querySelector('${archiveDialog} #archive-as-name')`)
+    await click(`${archiveDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${archiveDialog}')`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 4`)
+
+    // PK3 is a mod, not a distribution archive. Use the ordinary metadata form.
+    await chooseDisk('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 4)
+    await chooseDisk('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await fill(`${fileDialog} #add-name`, 'My imported mod')
+    await fill(`${fileDialog} #add-version`, '2.5')
+    await capture('file-import-and-add')
+    await click(`${fileDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 5`)
+    const plainImport = catalog.find((file) => file.hashValue === 'disk-plain')
+    assert.equal(plainImport.name, 'My imported mod')
+    assert.equal(plainImport.version, '2.5')
+    await chooseDisk('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${rows}').length`),
+      5,
+      'Duplicate file was appended again'
+    )
+
+    for (const extension of ['rar', '7z']) {
+      await chooseDisk(`/fixture/modpack.${extension}`)
+      await waitFor(`!!document.querySelector('${archiveDialog}')`)
+      await click(`${archiveDialog} button`, 'Cancel')
+      await waitFor(`!document.querySelector('${archiveDialog}')`)
+      assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 5)
+    }
+    await capture('imported-protocol-files')
+    catalog = [base, addon, sidecar, hud, missing]
+
     // Fetch failures, missing dependencies and an empty collection have usable states.
     failCatalog = true
     await window.loadFile(renderer)

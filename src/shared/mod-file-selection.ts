@@ -27,6 +27,33 @@ export function appendProtocolFiles(current: IModFile[], additions: IModFile[]):
   return files
 }
 
+/** Fill missing paths by content identity; a same-named different version cannot satisfy a hash. */
+export function hydrateMissingProtocolFiles(files: IModFile[], catalog: IModFile[]): IModFile[] {
+  let changed = false
+  const hydrated = files.map((file) => {
+    if (file.filePath) return file
+    const match = catalog.find((candidate) =>
+      file.hashValue
+        ? candidate.hashValue === file.hashValue
+        : !!file.fileName && candidate.fileName === file.fileName
+    )
+    if (!match?.filePath) return file
+    changed = true
+    return {
+      ...match,
+      ...file,
+      id: match.id,
+      filePath: match.filePath,
+      name: file.name || match.name,
+      url: file.url || match.url,
+      version: file.version || match.version,
+      category: file.category || match.category,
+      configTemplate: file.configTemplate || match.configTemplate
+    }
+  })
+  return changed ? hydrated : files
+}
+
 function protocolFile(file: IModFile): IModFile {
   const extension = (file.fileName || file.filePath || '').split('.').pop()?.toUpperCase()
   const fileType =
