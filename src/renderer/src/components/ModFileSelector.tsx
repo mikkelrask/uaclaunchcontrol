@@ -1,6 +1,6 @@
 import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
-import { Fragment, useEffect } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Select,
@@ -22,6 +22,9 @@ import {
 } from 'lucide-react'
 import { isInAppDownloadUrl } from '@shared/mod-download-url'
 import type { IModFile } from '@shared/schema'
+import { appendProtocolFiles, resolveModFileSelection } from '@shared/mod-file-selection'
+import { ModFilePicker } from '@/components/ModFilePicker'
+import { notifyMissingSelectionDependencies } from '@/lib/install/catalogSelection'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/api'
 import { debug } from '@shared/debug'
@@ -68,6 +71,7 @@ export function ModFileSelector({
   const { t } = useTranslate('desktop')
 
   const { toast } = useToast()
+  const [pickerOpen, setPickerOpen] = useState(false)
   const { data: catalogFiles = [], refetch: loadCatalogFiles } = useQuery({
     queryKey: ['/api/mod-files/catalog'],
     queryFn: () => api.getModFileCatalog()
@@ -105,18 +109,6 @@ export function ModFileSelector({
     })
     if (changed) onChange(updated)
   }, [catalogFiles, value, onChange])
-
-  const handleAddFile = (): void => {
-    const newFile: IModFile = {
-      id: ++_nextTempId,
-      name: '',
-      filePath: '',
-      fileType: 'WAD',
-      isRequired: true,
-      fileName: ''
-    }
-    onChange([...value, newFile])
-  }
 
   const handleRemoveFile = (index: number): void => {
     const newFiles = [...value]
@@ -169,63 +161,11 @@ export function ModFileSelector({
     if (!catalogFile) return
 
     const newFiles = [...value]
-    const filesToInsert: IModFile[] = []
-
-    if (catalogFile.loadOrder && Object.keys(catalogFile.loadOrder).length > 0) {
-      const entries = Object.entries(catalogFile.loadOrder).sort((a, b) => a[1] - b[1])
-      for (const [hash] of entries) {
-        const reqFile = catalogFiles.find((f) => f.hashValue === hash)
-        if (reqFile) {
-          let fileType = reqFile.fileType
-          if (!fileType && reqFile.fileName) {
-            const ext = reqFile.fileName.split('.').pop()?.toUpperCase() || ''
-            if (ext === 'ZIP') fileType = 'ZIP'
-            else if (ext === 'PK3' || ext === 'IPK3') fileType = 'PK3'
-            else if (ext === 'DEH' || ext === 'BEX') fileType = 'DEH'
-            else fileType = 'WAD'
-          }
-          filesToInsert.push({
-            id: reqFile.id,
-            name: reqFile.name,
-            filePath: reqFile.filePath,
-            fileType: fileType || 'WAD',
-            fileName: reqFile.fileName,
-            isRequired: true,
-            hashValue: reqFile.hashValue || '',
-            url: reqFile.url || ''
-          })
-        }
-      }
-    } else {
-      let fileType = catalogFile.fileType
-      if (!fileType && catalogFile.fileName) {
-        const ext = catalogFile.fileName.split('.').pop()?.toUpperCase() || ''
-        if (ext === 'ZIP') fileType = 'ZIP'
-        else if (ext === 'PK3' || ext === 'IPK3') fileType = 'PK3'
-        else if (ext === 'DEH' || ext === 'BEX') fileType = 'DEH'
-        else fileType = 'WAD'
-      }
-      filesToInsert.push({
-        id: catalogFile.id,
-        name: catalogFile.name,
-        filePath: catalogFile.filePath,
-        fileType: fileType || 'WAD',
-        fileName: catalogFile.fileName,
-        isRequired: true,
-        hashValue: catalogFile.hashValue || '',
-        url: catalogFile.url || ''
-      })
-    }
-
-    const deduped = filesToInsert.filter(
-      (f, i) =>
-        !isDuplicateFile(newFiles, index, f) &&
-        // Also drop repeats within this same load-order chain
-        filesToInsert.findIndex(
-          (other) =>
-            (f.hashValue && other.hashValue === f.hashValue) || other.filePath === f.filePath
-        ) === i
-    )
+    const selection = resolveModFileSelection(catalogFiles, [catalogFileId])
+    const filesToInsert = selection.files
+    const otherFiles = newFiles.filter((_, i) => i !== index)
+    const deduped = appendProtocolFiles(otherFiles, filesToInsert).slice(otherFiles.length)
+    notifyMissingSelectionDependencies(selection, toast)
 
     if (deduped.length < filesToInsert.length) {
       toast({
@@ -250,7 +190,7 @@ export function ModFileSelector({
     onChange(newFiles)
   }
 
-  const handleBrowseFile = async (index: number): Promise<void> => {
+  const handleBrowseFile = async (index?: number): Promise<void> => {
     const { t } = getTranslate('desktop')
 
     try {
@@ -347,7 +287,9 @@ export function ModFileSelector({
         const resolvedPath = fileToUse.filePath || selectedFilePath
         const resolvedHash = fileToUse.hashValue || fileHashValue
 
-        if (isDuplicateFile(value, index, { hashValue: resolvedHash, filePath: resolvedPath })) {
+        if (
+          isDuplicateFile(value, index ?? -1, { hashValue: resolvedHash, filePath: resolvedPath })
+        ) {
           toast({
             title: 'SYSTEM: dupe_skipped',
             description: t(
@@ -360,16 +302,20 @@ export function ModFileSelector({
         }
 
         const newFiles = [...value]
-        newFiles[index] = {
-          ...newFiles[index],
+        const existingRow = index === undefined ? undefined : newFiles[index]
+        const updatedFile: IModFile = {
+          ...existingRow,
+          ...fileToUse,
           id: fileToUse.id,
           filePath: resolvedPath,
           fileName: fileToUse.fileName || fileName,
           fileType: fileToUse.fileType || detectedType,
           hashValue: resolvedHash,
-          name: !newFiles[index].name ? fileToUse.name : newFiles[index].name,
-          isRequired: newFiles[index].isRequired !== undefined ? newFiles[index].isRequired : true
+          name: existingRow?.name || fileToUse.name,
+          isRequired: existingRow?.isRequired ?? true
         }
+        if (index === undefined) newFiles.push(updatedFile)
+        else newFiles[index] = updatedFile
 
         debug('Updating files with:', newFiles)
         onChange(newFiles)
@@ -404,12 +350,12 @@ export function ModFileSelector({
           <Button
             size="sm"
             variant="outline"
-            onClick={handleAddFile}
+            onClick={() => setPickerOpen(true)}
             className="bg-app-primary hover:bg-app-hover text-app-primary border-app"
             type="button"
           >
             <PlusIcon className="h-4 w-4 mr-1" />
-            {t('install.selector.addFile', 'Add file')}
+            {t('install.selector.addFiles', 'Add files')}
           </Button>
         </div>
       </div>
@@ -417,8 +363,8 @@ export function ModFileSelector({
       {value.length === 0 ? (
         <div className="text-center text-app-muted py-8 border border-dashed border-app rounded">
           {t(
-            'install.selector.noModFilesAddedClickAddFileToBegin',
-            'No mod files added. Click "Add file" to begin.'
+            'install.selector.noModFilesAddedClickAddFilesToBegin',
+            'No mod files added. Click "Add files" to begin.'
           )}
         </div>
       ) : (
@@ -561,6 +507,13 @@ export function ModFileSelector({
           )}
         </div>
       )}
+      <ModFilePicker
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        existingFiles={value}
+        onAdd={(selected) => onChange(appendProtocolFiles(value, selected))}
+        onBrowse={() => void handleBrowseFile()}
+      />
     </div>
   )
 }
