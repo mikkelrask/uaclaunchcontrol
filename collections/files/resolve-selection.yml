@@ -1,0 +1,11 @@
+name: Resolve mod file selection
+method: POST
+url: $base_url/api/mod-files/selection
+timeout: 0
+followRedirects: true
+maxRedirects: 5
+body: |-
+  {
+    "fileIds": [1, 2]
+  }
+body_type: json

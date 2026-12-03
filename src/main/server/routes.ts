@@ -16,6 +16,7 @@ import { debug } from '@shared/debug'
 import { wrapRoute } from './wrapRoute'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import { isLanguagePreference } from '@shared/locales'
+import { modFileSelectionSchema, resolveModFileSelection } from '@shared/mod-file-selection'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -348,6 +349,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   )
 
   // === Mod Files API === // New Section
+  app.post(
+    '/api/mod-files/selection',
+    wrapRoute(async (req, res) => {
+      const request = modFileSelectionSchema.safeParse(req.body)
+      if (!request.success) {
+        return res.status(400).json({ message: 'Expected a non-empty array of mod file IDs' })
+      }
+      const selection = resolveModFileSelection(
+        await storage.getModFileCatalog(),
+        request.data.fileIds
+      )
+      if (selection.missingFileIds.length > 0) {
+        return res.status(409).json({
+          message: 'Some selected files are no longer in the catalogue. Refresh and select again.',
+          missingFileIds: selection.missingFileIds
+        })
+      }
+      return res.json(selection)
+    }, '/api/mod-files/selection')
+  )
+
   app.get(
     '/api/mod-files/catalog',
     wrapRoute(async (_req, res) => {

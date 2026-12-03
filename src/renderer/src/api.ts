@@ -12,6 +12,7 @@ import {
   DeleteModFileResult
 } from '@shared/schema'
 import { createLogger } from '@shared/logger'
+import type { ModFileSelectionResult } from '@shared/mod-file-selection'
 
 const log = createLogger('api')
 
@@ -207,6 +208,15 @@ export const api = {
   },
 
   // Mod file catalog operations
+  resolveModFileSelection: async (fileIds: number[]): Promise<ModFileSelectionResult> => {
+    const response = await fetch(`${API_BASE}/api/mod-files/selection`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds })
+    })
+    return handleApiResponse<ModFileSelectionResult>(response)
+  },
+
   getModFileCatalog: async (): Promise<IModFile[]> => {
     const response = await fetch(`${API_BASE}/api/mod-files/catalog`)
     return handleApiResponse<IModFile[]>(response)
