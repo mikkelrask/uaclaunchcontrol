@@ -734,5 +734,12 @@
   "catalog.selection.prepareFailed": "Could not prepare protocol",
   "catalog.selection.tryAgain": "Check your selected files and try again. Your catalogue will be refreshed.",
   "catalog.selection.preparing": "Preparing…",
-  "catalog.selection.createProtocol": "Create Protocol"
+  "catalog.selection.createProtocol": "Create Protocol",
+  "navigation.operatorProfile": "Operator profile: {name}, {rank}",
+  "navigation.searchLabel": "Search protocols and mods",
+  "navigation.clearSearch": "Clear search",
+  "navigation.closeSearch": "Close search",
+  "navigation.activeSearch": "Search: {query}",
+  "navigation.openSearch": "Open search",
+  "navigation.primary": "Primary navigation"
 }

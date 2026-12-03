@@ -205,7 +205,7 @@
 }
 
 @utility nav-tab {
-  @apply relative transition-all duration-200 px-2;
+  @apply relative inline-flex h-10 shrink-0 items-center whitespace-nowrap transition-colors duration-200 px-2;
 
   &.active {
     @apply font-bold;
@@ -214,7 +214,7 @@
 
   &.active::after {
     content: '';
-    @apply absolute bottom-[-10px] left-0 w-full h-1;
+    @apply absolute bottom-0 left-0 w-full h-1;
     background: hsl(var(--accent-highlight));
   }
 

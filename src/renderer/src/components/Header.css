@@ -1,0 +1,144 @@
+/* Respond to the actual header space: the sidebar and UI zoom both reduce it. */
+.app-header {
+  container-type: inline-size;
+}
+
+.app-header-content {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  column-gap: 24px;
+  padding: 16px;
+}
+
+.app-header-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  max-width: 384px;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.app-header-search-toggle,
+.app-header-search-close,
+.app-header-current-page {
+  display: none;
+}
+
+.app-header-nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  grid-column: 2;
+  grid-row: 1;
+  white-space: nowrap;
+  font-size: 20px;
+}
+
+.app-header-database span {
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-header-actions {
+  justify-self: end;
+  grid-column: 3;
+  grid-row: 1;
+  white-space: nowrap;
+}
+
+.app-header-operator-text {
+  margin: 0 4px 0 8px;
+  max-width: 100px;
+  white-space: nowrap;
+}
+
+.app-header-operator-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 1120px) {
+  .app-header-operator-text {
+    display: none;
+  }
+
+  .app-header-content {
+    column-gap: 16px;
+  }
+
+  .app-header-nav {
+    gap: 16px;
+    font-size: 18px;
+  }
+}
+
+@container (max-width: 900px) {
+  .app-header-content {
+    grid-template-columns: minmax(40px, 1fr) auto minmax(max-content, 1fr);
+    column-gap: 12px;
+    row-gap: 12px;
+  }
+
+  .app-header-search-toggle {
+    display: flex;
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .app-header-search {
+    display: none;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    max-width: none;
+  }
+
+  .app-header-search[data-open='true'] {
+    display: flex;
+  }
+
+  .app-header-search-close {
+    display: flex;
+  }
+
+  .app-header-nav {
+    gap: 12px;
+  }
+}
+
+@container (max-width: 680px) {
+  .app-header-database {
+    display: none;
+  }
+
+  .app-header-nav {
+    gap: 8px;
+    font-size: 16px;
+  }
+}
+
+@container (max-width: 520px) {
+  .app-header-nav {
+    display: none;
+  }
+
+  .app-header-current-page {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+  }
+
+  .app-header-content {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+  }
+}
