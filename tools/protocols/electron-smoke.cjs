@@ -115,6 +115,7 @@ async function key(keyCode) {
 
 const picker = '[data-testid="mod-file-picker"]'
 const rows = '[data-testid="protocol-file-list"] [data-drag-index]'
+const modCatalog = '[data-testid="mod-file-catalog"]'
 const base = {
   id: 1,
   name: 'Project Brutality',
@@ -280,6 +281,13 @@ async function dismissToasts() {
     await click('li[data-state="open"][data-swipe-direction] [toast-close]')
   }
   await waitFor(`!document.querySelector('li[data-swipe-direction]')`)
+}
+
+async function selectCatalogFilter(label, option) {
+  await click(`${modCatalog} [role="combobox"][aria-label="${label}"]`)
+  await waitFor(`!!document.querySelector('[role="listbox"]')`)
+  await click('[role="option"]', option)
+  await waitFor(`!document.querySelector('[role="listbox"]')`)
 }
 
 ipcMain.on('get-first-run', (event) => {
@@ -773,6 +781,7 @@ app.whenReady().then(async () => {
       fileName: `collection-${index + 1}.pk3`,
       filePath: `files/collection-${index + 1}.pk3`,
       hashValue: `collection-${index + 1}`,
+      fileType: 'PK3',
       category: categories[index % categories.length]
     }))
     await window.loadFile(renderer)
@@ -813,6 +822,99 @@ app.whenReady().then(async () => {
     await waitFor(`!document.querySelector('[role="listbox"]')`)
     await key('Escape')
     await waitFor(`!document.querySelector('${picker}')`)
+
+    // Catalogue selection is tied to file IDs, across pages, search, sorting and filters.
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1000"]')`)
+    await click(`${modCatalog} [data-row-id="1000"] [role="checkbox"]`)
+    await click(`${modCatalog} [aria-label="Go to next page"]`)
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1020"]')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="1020"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'unchecked',
+      'Selection leaked to the same row index on another page'
+    )
+    await click(`${modCatalog} [data-row-id="1020"] [role="checkbox"]`)
+    await waitFor(
+      `!!document.querySelector('${modCatalog} [data-row-id="1020"]')`,
+      'Selecting a row reset pagination'
+    )
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes('2 selected')
+    )
+    await click(`${modCatalog} [aria-label="Go to previous page"]`)
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1000"]')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="1000"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'checked'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [aria-label="Select all files on this page"]').getAttribute('data-state')`
+      ),
+      'indeterminate'
+    )
+    await click(`${modCatalog} [aria-label="Select all files on this page"]`)
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes(
+        '21 selected'
+      )
+    )
+    await click(`${modCatalog} [aria-label="Go to next page"]`)
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1020"]')`)
+    await click(`${modCatalog} [aria-label="Select all files on this page"]`)
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes(
+        '40 selected'
+      )
+    )
+    await fill(`${modCatalog} input[placeholder="Search catalog..."]`, 'mapset')
+    await waitFor(`document.querySelectorAll('${modCatalog} tbody [data-row-id]').length === 20`)
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes(
+        '40 selected'
+      )
+    )
+    await click(`${modCatalog} button`, 'Clear selection')
+    await fill(`${modCatalog} input[placeholder="Search catalog..."]`, 'mapset 013')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1012"]')`)
+    await click(`${modCatalog} [data-row-id="1012"] [role="checkbox"]`)
+    await fill(`${modCatalog} input[placeholder="Search catalog..."]`, '')
+    await click(`${modCatalog} th button`, 'Name')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1004"]')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="1004"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'unchecked',
+      'Sorting selected the wrong file'
+    )
+    await fill(`${modCatalog} input[placeholder="Search catalog..."]`, 'mapset 013')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="1012"]')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="1012"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'checked'
+    )
+    await fill(`${modCatalog} input[placeholder="Search catalog..."]`, '')
+    await selectCatalogFilter('Category', 'Gameplay')
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes('1 selected')
+    )
+    await selectCatalogFilter('Type', 'WAD')
+    await waitFor(`document.querySelector('${modCatalog}').textContent.includes('No results.')`)
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes('1 selected')
+    )
+    await selectCatalogFilter('Type', 'All types')
+    await selectCatalogFilter('Category', 'All categories')
+    await click(`${modCatalog} button`, 'Clear selection')
+    await click('[role="tab"]', 'Configuration')
 
     catalog = []
     await window.loadFile(renderer)

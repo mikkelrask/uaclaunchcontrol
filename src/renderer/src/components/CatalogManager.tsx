@@ -2,7 +2,7 @@ import { getCatalogColumnLabel } from '@/lib/i18n/catalog-labels'
 import { getCategoryLabel } from '@/lib/i18n/catalog-labels'
 import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
@@ -12,6 +12,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { DataTable } from '@/components/ui/data-table'
+import { Button } from '@/components/ui/button'
 import { getCatalogColumns } from '@/components/catalog-columns'
 import type { IModFile, CatalogFileDeleteOutcome } from '@shared/schema'
 import { Upload } from 'lucide-react'
@@ -150,6 +151,25 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   const [showSidecarOnly, setShowSidecarOnly] = useState(false)
   const [fileTypeFilter, setFileTypeFilter] = useState<string>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const available = current.filter((id) => files.some((file) => String(file.id) === id))
+      return available.length === current.length ? current : available
+    })
+  }, [files])
+
+  const filteredFiles = useMemo(
+    () =>
+      files.filter(
+        (file) =>
+          (showSidecarOnly || !file.sidecarOnly) &&
+          (fileTypeFilter === 'all' || file.fileType === fileTypeFilter) &&
+          (categoryFilter === 'all' || file.category === categoryFilter)
+      ),
+    [files, showSidecarOnly, fileTypeFilter, categoryFilter]
+  )
 
   const handleRemoveFile = (id: number): void => {
     onChange(files.filter((f) => f.id !== id))
@@ -284,7 +304,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="mod-file-catalog">
       <div
         onClick={handleBrowseFile}
         onDragOver={handleFileDragOver}
@@ -307,17 +327,22 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
         </div>
       </div>
 
-      {(() => {
-        const visibleFiles = showSidecarOnly ? files : files.filter((f) => !f.sidecarOnly)
-        const filteredByType =
-          fileTypeFilter === 'all'
-            ? visibleFiles
-            : visibleFiles.filter((f) => f.fileType === fileTypeFilter)
-        const filteredByCategory =
-          categoryFilter === 'all'
-            ? filteredByType
-            : filteredByType.filter((f) => f.category === categoryFilter)
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm text-app-secondary" aria-live="polite">
+          {t('catalog.selection.selectedCount', '{count} selected', { count: selectedIds.length })}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={selectedIds.length === 0}
+          onClick={() => setSelectedIds([])}
+        >
+          {t('catalog.selection.clear', 'Clear selection')}
+        </Button>
+      </div>
 
+      {(() => {
         const columns = getCatalogColumns({
           catalogFiles,
           onEdit: handleOpenEditModal,
@@ -340,14 +365,23 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
           <DataTable
             columnLabel={getCatalogColumnLabel}
             columns={columns}
-            data={filteredByCategory}
+            data={filteredFiles}
+            selection={{
+              ids: selectedIds,
+              onChange: setSelectedIds,
+              getId: (file) => String(file.id),
+              getLabel: (file) => file.name || file.fileName || String(file.id)
+            }}
             searchKey="name"
             searchPlaceholder={t('catalog.manager.searchCatalog', 'Search catalog...')}
             pageSize={20}
             toolbar={
               <>
                 <Select value={fileTypeFilter} onValueChange={setFileTypeFilter}>
-                  <SelectTrigger className="w-[100px] h-9 bg-app-primary border-app text-xs">
+                  <SelectTrigger
+                    aria-label={t('catalog.manager.type', 'Type')}
+                    className="w-[100px] h-9 bg-app-primary border-app text-xs"
+                  >
                     <SelectValue placeholder={t('catalog.manager.type', 'Type')} />
                   </SelectTrigger>
                   <SelectContent className="bg-app-secondary border-app text-app-primary">
@@ -370,7 +404,10 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
                 </Select>
 
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                  <SelectTrigger className="w-[130px] h-9 bg-app-primary border-app text-xs">
+                  <SelectTrigger
+                    aria-label={t('catalog.manager.category', 'Category')}
+                    className="w-[130px] h-9 bg-app-primary border-app text-xs"
+                  >
                     <SelectValue placeholder={t('catalog.manager.category', 'Category')} />
                   </SelectTrigger>
                   <SelectContent className="bg-app-secondary border-app text-app-primary">
