@@ -696,5 +696,7 @@
   "onboarding.sourcePorts.editName": "Edit {name}",
   "onboarding.sourcePorts.duplicatePath": "This executable is already added.",
   "onboarding.sourcePorts.noNewPorts": "No new source ports found.",
-  "settings.customTheme.documentationGuide": "Theming guide"
+  "settings.customTheme.documentationGuide": "Theming guide",
+  "install.selection.missingDependenciesTitle": "Some dependencies are missing",
+  "install.selection.missingDependencies": "{count, plural, one {# configured dependency is not in your catalogue. Add it before launching.} other {# configured dependencies are not in your catalogue. Add them before launching.}}"
 }

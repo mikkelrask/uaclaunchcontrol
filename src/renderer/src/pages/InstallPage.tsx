@@ -28,6 +28,11 @@ import {
   type MissingDownloadClassification
 } from '@/lib/install/classifyMissingDownloads'
 import { consumePendingProtocolImport } from '@/lib/install/pendingProtocolImport'
+import {
+  consumePendingProtocolFiles,
+  PROTOCOL_FILES_PREFILL_EVENT
+} from '@/lib/install/pendingProtocolFiles'
+import { notifyMissingSelectionDependencies } from '@/lib/install/catalogSelection'
 import { useWadImport } from '@/lib/install/useWadImport'
 import { ConfigurationTab } from '@/components/install/ConfigurationTab'
 import { WadImportTab } from '@/components/install/WadImportTab'
@@ -155,6 +160,21 @@ export const InstallPage: React.FC = () => {
       form.setValue('doomVersionId', defaultId)
     }
   }, [settings, versions, form])
+
+  // Catalogue handoff works both across navigation and from this page's
+  // Mod Files tab. It only prefills files; saving remains an explicit action.
+  useEffect(() => {
+    const applySelection = (): void => {
+      const selection = consumePendingProtocolFiles()
+      if (!selection) return
+      setFiles(selection.files)
+      setActiveTab('install')
+      notifyMissingSelectionDependencies(selection, toast)
+    }
+    applySelection()
+    window.addEventListener(PROTOCOL_FILES_PREFILL_EVENT, applySelection)
+    return () => window.removeEventListener(PROTOCOL_FILES_PREFILL_EVENT, applySelection)
+  }, [toast])
 
   // Registry handoff: "Install Protocol" in the registry page stashes the
   // parsed export and navigates here; apply it like a JSON drop once
