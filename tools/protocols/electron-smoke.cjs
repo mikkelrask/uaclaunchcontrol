@@ -208,6 +208,26 @@ async function setSearch(value) {
   await pause(80)
 }
 
+const categoryTrigger = `${picker} [data-testid="mod-file-category-filter"]`
+
+async function selectCategory(value) {
+  await click(categoryTrigger)
+  await waitFor(`!!document.querySelector('[role="listbox"]')`)
+  await click(`[role="option"][data-category-filter="${value}"]`)
+  await waitFor(`!document.querySelector('[role="listbox"]')`)
+}
+
+async function categoryLabel(value) {
+  await click(categoryTrigger)
+  await waitFor(`!!document.querySelector('[role="listbox"]')`)
+  const label = await evaluate(
+    `document.querySelector('[role="option"][data-category-filter="${value}"]').textContent.trim()`
+  )
+  await key('Escape')
+  await waitFor(`!document.querySelector('[role="listbox"]')`)
+  return label
+}
+
 async function check(id) {
   await click(`${picker} [data-mod-file-id="${id}"] [role="checkbox"]`)
 }
@@ -303,19 +323,9 @@ app.whenReady().then(async () => {
 
     await click('button', 'Add files')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 6`)
-    assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
-      ),
-      'Mapset (2)'
-    )
-    assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="uncategorized"]').textContent.trim()`
-      ),
-      'Uncategorized (1)'
-    )
-    await click(`${picker} [data-category-filter="mapset"]`)
+    assert.equal(await categoryLabel('mapset'), 'Mapset (2)')
+    assert.equal(await categoryLabel('uncategorized'), 'Uncategorized (1)')
+    await selectCategory('mapset')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 2`)
     await click(`${picker} button`, 'Select visible')
     await setSearch('Removed')
@@ -326,26 +336,20 @@ app.whenReady().then(async () => {
     assert(
       (await evaluate(`document.querySelector('${picker}').textContent`)).includes('2 selected')
     )
-    assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
-      ),
-      'Mapset (2)',
-      'Search changed collection totals'
-    )
-    await click(`${picker} [data-category-filter="gameplay"]`)
+    assert.equal(await categoryLabel('mapset'), 'Mapset (2)', 'Search changed collection totals')
+    await selectCategory('gameplay')
     await waitFor(
       `document.querySelector('${picker}').textContent.includes('No mod files match these filters.')`
     )
     await setSearch('')
     await check(1)
-    await click(`${picker} [data-category-filter="uncategorized"]`)
+    await selectCategory('uncategorized')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 1`)
     await check(3)
     assert(
       (await evaluate(`document.querySelector('${picker}').textContent`)).includes('4 selected')
     )
-    await click(`${picker} [data-category-filter="mapset"]`)
+    await selectCategory('mapset')
     assert.equal(
       await evaluate(
         `document.querySelectorAll('${picker} [role="checkbox"][data-state="checked"]').length`
@@ -353,15 +357,15 @@ app.whenReady().then(async () => {
       2,
       'Switching categories lost selections'
     )
-    await click(`${picker} [data-category-filter="all"]`)
+    await selectCategory('all')
     await click(`${picker} button`, 'Clear selection')
-    await click(`${picker} [data-category-filter="asset_pack"]`)
+    await selectCategory('asset_pack')
     await setSearch('flash')
     await check(2)
-    await click(`${picker} [data-category-filter="uncategorized"]`)
+    await selectCategory('uncategorized')
     await setSearch('compatibility')
     await check(3)
-    await click(`${picker} [data-category-filter="all"]`)
+    await selectCategory('all')
     await setSearch('no matching file')
     await waitFor(`document.querySelector('${picker}').textContent.includes('No mod files match')`)
     assert(
@@ -379,6 +383,17 @@ app.whenReady().then(async () => {
     assert(
       modalBounds.y >= 0 && modalBounds.y + modalBounds.height <= 640,
       'Picker overflows a compact window'
+    )
+    const searchBounds = await rectangle(`${picker} input`)
+    const categoryBounds = await rectangle(categoryTrigger)
+    assert(
+      Math.abs(searchBounds.y - categoryBounds.y) < 1,
+      'Search and category filter are not on one row'
+    )
+    assert.equal(
+      searchBounds.height,
+      categoryBounds.height,
+      'Filter controls have different heights'
     )
     await capture('bulk-picker-compact')
     window.setSize(1280, 900)
@@ -407,10 +422,8 @@ app.whenReady().then(async () => {
       true
     )
     assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="all"]').getAttribute('aria-pressed')`
-      ),
-      'true',
+      await evaluate(`document.querySelector('${categoryTrigger}').textContent.trim()`),
+      'All categories (6)',
       'Reopening retained the category filter'
     )
     await setSearch('HUD')
@@ -439,9 +452,7 @@ app.whenReady().then(async () => {
     await waitFor(`!!document.querySelector('${picker} [role="alert"]')`)
     await waitFor(`!document.querySelector('${picker} [data-mod-file-id="5"]')`)
     assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="mapset"]').textContent.trim()`
-      ),
+      await categoryLabel('mapset'),
       'Mapset (1)',
       'Stale-entry refresh did not update category counts'
     )
@@ -526,19 +537,14 @@ app.whenReady().then(async () => {
     )
     await click('button', 'Add files')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 294`)
-    assert.equal(
-      await evaluate(
-        `document.querySelector('${picker} [data-category-filter="all"]').textContent.trim()`
-      ),
-      'All (294)'
-    )
-    await click(`${picker} [data-category-filter="mapset"]`)
+    assert.equal(await categoryLabel('all'), 'All categories (294)')
+    await selectCategory('mapset')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 33`)
     await click(`${picker} button`, 'Select visible')
-    await click(`${picker} [data-category-filter="hud"]`)
+    await selectCategory('hud')
     await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 32`)
     await check(1006)
-    await click(`${picker} [data-category-filter="mapset"]`)
+    await selectCategory('mapset')
     assert.equal(
       await evaluate(
         `document.querySelectorAll('${picker} [role="checkbox"][data-state="checked"]').length`
@@ -555,6 +561,11 @@ app.whenReady().then(async () => {
     )
     await setSearch('')
     await capture('category-filters-294')
+    await click(categoryTrigger)
+    await waitFor(`!!document.querySelector('[role="listbox"]')`)
+    await capture('category-dropdown-294')
+    await key('Escape')
+    await waitFor(`!document.querySelector('[role="listbox"]')`)
     await key('Escape')
     await waitFor(`!document.querySelector('${picker}')`)
 

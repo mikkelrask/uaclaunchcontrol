@@ -13,6 +13,13 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -96,7 +103,11 @@ export function ModFilePicker({
     categoryCounts.has(key)
   )
   const categoryFilters = [
-    { key: 'all', label: t('install.picker.allCategories', 'All'), count: catalog.length },
+    {
+      key: 'all',
+      label: t('catalog.manager.allCategories', 'All categories'),
+      count: catalog.length
+    },
     ...categories.map((key) => ({
       key,
       label:
@@ -159,45 +170,46 @@ export function ModFilePicker({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="relative shrink-0">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-app-muted" aria-hidden="true" />
-          <Input
-            aria-label={t('install.picker.search', 'Search mod files')}
-            placeholder={t(
-              'install.picker.searchPlaceholder',
-              'Search by name, filename, version or category...'
-            )}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="pl-9 bg-app-secondary border-app"
-            disabled={isAdding}
-          />
-        </div>
-
-        <div
-          role="group"
-          aria-label={t('install.picker.categoryFilters', 'Filter by category')}
-          className="flex flex-wrap gap-2 shrink-0 max-h-32 overflow-y-auto"
-        >
-          {categoryFilters.map((filter) => (
-            <Button
-              key={filter.key}
-              type="button"
-              size="sm"
-              variant="outline"
-              data-category-filter={filter.key}
-              aria-pressed={category === filter.key}
-              disabled={isAdding || isLoading || isError}
-              onClick={() => setCategory(filter.key)}
-              className={
-                category === filter.key
-                  ? 'bg-accent-highlight text-foreground border-accent-highlight hover:bg-accent-highlight/90'
-                  : 'bg-app-secondary text-app-secondary border-app hover:bg-app-hover'
-              }
+        <div className="flex flex-col sm:flex-row gap-3 shrink-0">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="absolute left-2.5 top-2.5 h-4 w-4 text-app-muted"
+              aria-hidden="true"
+            />
+            <Input
+              aria-label={t('install.picker.search', 'Search mod files')}
+              placeholder={t('catalog.manager.searchCatalog', 'Search catalog...')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="pl-8 bg-app-primary border-app h-9"
+              disabled={isAdding}
+            />
+          </div>
+          <Select
+            value={category}
+            onValueChange={setCategory}
+            disabled={isAdding || isLoading || isError}
+          >
+            <SelectTrigger
+              aria-label={t('install.picker.categoryFilters', 'Filter by category')}
+              data-testid="mod-file-category-filter"
+              className="w-full sm:w-[190px] h-9 bg-app-primary border-app text-xs"
             >
-              {filter.label} ({filter.count})
-            </Button>
-          ))}
+              <SelectValue placeholder={t('catalog.manager.category', 'Category')} />
+            </SelectTrigger>
+            <SelectContent className="bg-app-secondary border-app text-app-primary">
+              {categoryFilters.map((filter) => (
+                <SelectItem
+                  key={filter.key}
+                  value={filter.key}
+                  data-category-filter={filter.key}
+                  className="text-xs"
+                >
+                  {filter.label} ({filter.count})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="flex items-center justify-between gap-2 text-sm shrink-0">
