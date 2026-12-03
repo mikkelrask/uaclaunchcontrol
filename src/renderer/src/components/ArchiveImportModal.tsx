@@ -36,7 +36,8 @@ export interface ArchiveImportModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   scanResult: ArchiveScanResult | null
-  onImportComplete: () => void
+  onImportComplete: (files: IModFile[]) => void | Promise<void>
+  confirmLabel?: string
   archiveFilePath?: string
   /** Registry metadata of the downloaded archive — pre-fills the import fields. */
   registryMeta?: ModDownloadRegistryMeta
@@ -75,6 +76,7 @@ export function ArchiveImportModal({
   onOpenChange,
   scanResult,
   onImportComplete,
+  confirmLabel,
   archiveFilePath,
   registryMeta
 }: ArchiveImportModalProps): React.ReactElement | null {
@@ -307,6 +309,7 @@ export function ArchiveImportModal({
     setImporting(true)
 
     try {
+      let completedFiles: IModFile[]
       if (importAsArchive && archiveFilePath) {
         // Import the archive file itself as a single mod
         const fileName = archiveFilePath.split(/[\\/]/).pop() || archiveFilePath
@@ -325,6 +328,7 @@ export function ArchiveImportModal({
           sidecarOnly: false,
           category: importCategory || undefined
         })
+        completedFiles = [created]
 
         // Submit to pending registry if appropriate
         const finalHash = created.hashValue || importHash
@@ -380,6 +384,7 @@ export function ArchiveImportModal({
           scanResult.tempDir,
           filesToImport
         )) as IModFile[]
+        completedFiles = importedFiles
 
         // Submit each imported file to pending registry with the shared load order
         for (const file of importedFiles) {
@@ -409,7 +414,7 @@ export function ArchiveImportModal({
         })
       }
 
-      onImportComplete()
+      await onImportComplete(completedFiles)
       onOpenChange(false)
     } catch (e: unknown) {
       toast({
@@ -435,8 +440,11 @@ export function ArchiveImportModal({
   if (!scanResult) return null
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-app-primary shadow-2xl border-app max-w-4xl max-h-[85vh] p-0 overflow-hidden flex flex-col">
+    <Dialog open={open} onOpenChange={(next) => !importing && onOpenChange(next)}>
+      <DialogContent
+        data-testid="archive-import-dialog"
+        className="bg-app-primary shadow-2xl border-app max-w-4xl max-h-[85vh] p-0 overflow-hidden flex flex-col"
+      >
         {/* ── Header ── */}
         <div className="flex items-center justify-between p-4 border-b border-app bg-app-secondary shrink-0">
           <div className="flex items-center gap-3">
@@ -754,15 +762,16 @@ export function ArchiveImportModal({
               <Upload className="w-4 h-4 mr-2" />
               {importing
                 ? t('install.archive.importing', 'Importing…')
-                : importAsArchive
-                  ? t('install.archive.import', 'Import {archiveBaseName}', {
-                      archiveBaseName: String(archiveBaseName)
-                    })
-                  : t(
-                      'install.archive.importFiles',
-                      '{count, plural, one {Import # file} other {Import # files}}',
-                      { count: supportedCount }
-                    )}
+                : (confirmLabel ??
+                  (importAsArchive
+                    ? t('install.archive.import', 'Import {archiveBaseName}', {
+                        archiveBaseName: String(archiveBaseName)
+                      })
+                    : t(
+                        'install.archive.importFiles',
+                        '{count, plural, one {Import # file} other {Import # files}}',
+                        { count: supportedCount }
+                      )))}
             </Button>
           </div>
         </DialogFooter>

@@ -24,6 +24,7 @@ interface AddFileDialogProps {
   requiredModsActions: RequiredModsActions
   onAddFile: () => Promise<void>
   isSubmitting?: boolean
+  confirmLabel?: string
   onBrowseFile: () => Promise<void>
   onCancel: () => void
   onBrowseConfigFile: () => Promise<void>
@@ -39,6 +40,7 @@ export function AddFileDialog({
   requiredModsActions,
   onAddFile,
   isSubmitting = false,
+  confirmLabel,
   onBrowseFile,
   onCancel,
   onBrowseConfigFile,
@@ -48,7 +50,10 @@ export function AddFileDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-app-primary shadow-2xl border-app max-w-md max-h-[80vh] flex flex-col p-0 overflow-hidden">
+      <DialogContent
+        data-testid="mod-file-import-dialog"
+        className="bg-app-primary shadow-2xl border-app max-w-md max-h-[80vh] flex flex-col p-0 overflow-hidden"
+      >
         <div className="flex items-center justify-between p-4 border-b border-app bg-app-secondary">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-accent-highlight/10 rounded-md">
@@ -137,7 +142,7 @@ export function AddFileDialog({
             ) : (
               <>
                 <Plus className="h-4 w-4 mr-1" />
-                {t('catalog.add.addToCatalog', 'Add to Catalog')}
+                {confirmLabel ?? t('catalog.add.addToCatalog', 'Add to Catalog')}
               </>
             )}
           </Button>

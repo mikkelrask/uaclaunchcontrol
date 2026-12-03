@@ -18,7 +18,8 @@ import { createLogger } from '@shared/logger'
 
 const log = createLogger('useCatalogAdd')
 interface UseCatalogAddOptions {
-  onChange: (files: IModFile[]) => void
+  onChange?: (files: IModFile[]) => void
+  onImported?: (files: IModFile[]) => void | Promise<void>
   catalogFiles: IModFile[]
   availableRequiredFiles: IModFile[]
   tryArchiveImport: (filePath: string) => Promise<boolean>
@@ -39,6 +40,7 @@ const EMPTY_ADD_FORM: AddFormState = {
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function useCatalogAdd({
   onChange,
+  onImported,
   catalogFiles,
   availableRequiredFiles,
   tryArchiveImport
@@ -117,10 +119,27 @@ export function useCatalogAdd({
     return result
   }
 
+  const completeImport = async (file: IModFile): Promise<void> => {
+    const freshCatalog = await api.getModFileCatalog()
+    queryClient.setQueryData(['/api/mod-files/catalog'], freshCatalog)
+    queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
+    onChange?.(freshCatalog)
+    await onImported?.([file])
+    resetLookupState()
+    setIsAddModalOpen(false)
+    setAddForm(EMPTY_ADD_FORM)
+  }
+
   const handleAddFile = async (): Promise<void> => {
     const { t } = getTranslate('desktop')
 
     if (!addForm.filePath.trim() || isAddingFile) return
+
+    // Typing an archive path must follow the same scan/import flow as browsing.
+    if (getArchiveExtension(addForm.filePath)) {
+      await tryArchiveImport(addForm.filePath)
+      return
+    }
 
     const fileName = addForm.filePath.split(/[\\/]/).pop() || addForm.filePath
     const prettyName = addForm.name.trim() || fileName.replace(/\.[^.]+$/, '')
@@ -143,6 +162,9 @@ export function useCatalogAdd({
           ),
           variant: 'default'
         })
+        if (onImported) {
+          await completeImport(duplicate)
+        }
         return
       }
 
@@ -191,13 +213,7 @@ export function useCatalogAdd({
           ),
           variant: 'default'
         })
-        resetLookupState()
-        setIsAddModalOpen(false)
-        setAddForm(EMPTY_ADD_FORM)
-        const freshCatalog = await api.getModFileCatalog()
-        queryClient.setQueryData(['/api/mod-files/catalog'], freshCatalog)
-        queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
-        onChange(freshCatalog)
+        await completeImport(savedFile)
         return
       }
 
@@ -276,14 +292,7 @@ export function useCatalogAdd({
         })
       }
 
-      resetLookupState()
-      setIsAddModalOpen(false)
-      setAddForm(EMPTY_ADD_FORM)
-
-      const freshCatalog = await api.getModFileCatalog()
-      queryClient.setQueryData(['/api/mod-files/catalog'], freshCatalog)
-      queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
-      onChange(freshCatalog)
+      await completeImport(savedFile)
     } catch (error: unknown) {
       toast({
         title: 'FATAL: add_failed',

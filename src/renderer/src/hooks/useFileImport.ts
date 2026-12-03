@@ -11,7 +11,8 @@ import { createLogger } from '@shared/logger'
 
 const log = createLogger('useFileImport')
 interface UseFileImportOptions {
-  onChange: (files: IModFile[]) => void
+  onChange?: (files: IModFile[]) => void
+  onImported?: (files: IModFile[]) => void | Promise<void>
 }
 
 interface UseFileImportReturn {
@@ -24,10 +25,10 @@ interface UseFileImportReturn {
   tryArchiveImport: (filePath: string) => Promise<boolean>
 
   /** Called when ArchiveImportModal completes an import. */
-  handleArchiveImportComplete: () => Promise<void>
+  handleArchiveImportComplete: (files: IModFile[]) => Promise<void>
 }
 
-export function useFileImport({ onChange }: UseFileImportOptions): UseFileImportReturn {
+export function useFileImport({ onChange, onImported }: UseFileImportOptions): UseFileImportReturn {
   const { toast } = useToast()
   const queryClient = useQueryClient()
 
@@ -68,11 +69,12 @@ export function useFileImport({ onChange }: UseFileImportOptions): UseFileImport
     return true
   }
 
-  const handleArchiveImportComplete = async (): Promise<void> => {
+  const handleArchiveImportComplete = async (files: IModFile[]): Promise<void> => {
     const freshCatalog = await api.getModFileCatalog()
     queryClient.setQueryData(['/api/mod-files/catalog'], freshCatalog)
     queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
-    onChange(freshCatalog)
+    onChange?.(freshCatalog)
+    await onImported?.(files)
     setArchiveScanResult(null)
     setArchiveFilePath('')
   }
