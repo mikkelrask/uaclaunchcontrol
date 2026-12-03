@@ -299,10 +299,6 @@ export const InstallPage: React.FC = () => {
       }
 
       queryClient.invalidateQueries({ queryKey: ['/api/protocols'] })
-      // The submit loop renamed catalog entries via updateInCatalog — refresh
-      // the catalog cache too, or add-file dialogs keep the old names.
-      queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog'] })
-      queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
       form.reset()
       setFiles([])
       // Navigate to the Games page
@@ -463,28 +459,6 @@ export const InstallPage: React.FC = () => {
     debug('[DEBUG] Final protocol object for submission:', protocol)
     debug('[DEBUG] files state at submit:', files)
     debug('[DEBUG] fileData to process:', fileData)
-
-    // Update catalog entries with any name changes
-    try {
-      debug(`[DEBUG] Attempting to update catalog for ${files.length} files`)
-      for (const file of files) {
-        // Only rows backed by a real catalog entry can be updated — imported
-        // rows that never matched (e.g. still-missing downloads) keep a temp
-        // id and would 404 on the server.
-        if (file.id && Number(file.id) > 0 && file.filePath) {
-          debug(`[DEBUG] Updating catalog entry ${file.id} with name: ${file.name}`)
-          // Update the catalog title/pretty name
-          await api.updateInCatalog(file.id, {
-            name: file.name,
-            fileType: file.fileType
-          })
-        } else {
-          debug(`[DEBUG] Skipping catalog update for file with ID: ${file.id}`)
-        }
-      }
-    } catch (err: unknown) {
-      log.warn('[DEBUG] Failed to update some catalog entries:', err)
-    }
 
     // An explicit "isolated config" checkbox always wins over auto-seeding
     // from a mod's template. The config file itself is only created here,

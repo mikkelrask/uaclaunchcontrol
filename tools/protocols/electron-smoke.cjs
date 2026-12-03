@@ -40,6 +40,8 @@ async function click(selector, text) {
     await Promise.allSettled(animations.map(animation => animation.finished))
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    if (!element.contains(hit)) throw new Error('Fixture control covered by: ' + hit?.outerHTML.slice(0, 250))
     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
   const zoom = window.webContents.getZoomFactor()
@@ -269,6 +271,17 @@ async function chooseDisk(filePath) {
   await click(`${picker} button`, 'Add file from disk')
 }
 
+async function dismissToasts() {
+  while (
+    await evaluate(
+      `!!document.querySelector('li[data-state="open"][data-swipe-direction] [toast-close]')`
+    )
+  ) {
+    await click('li[data-state="open"][data-swipe-direction] [toast-close]')
+  }
+  await waitFor(`!document.querySelector('li[data-swipe-direction]')`)
+}
+
 ipcMain.on('get-first-run', (event) => {
   event.returnValue = false
 })
@@ -302,7 +315,11 @@ app.whenReady().then(async () => {
         nextPickerResult = { canceled: true, filePaths: [] }
       } else if (url.pathname === '/api/mod-files/hash') {
         const { filePath } = await request.json()
-        result = filePath.endsWith('.pk3') ? 'disk-plain' : 'disk-archive'
+        result = filePath.endsWith('/target.pk3')
+          ? 'disk-target'
+          : filePath.endsWith('.pk3')
+            ? 'disk-plain'
+            : 'disk-archive'
       } else if (url.pathname === '/api/mod-files/archive-scan') {
         const data = await request.json()
         archiveScans.push(data)
@@ -473,7 +490,8 @@ app.whenReady().then(async () => {
       'Lost version metadata'
     )
     assert(
-      (await evaluate(`document.querySelector('${rows} input').value`)) === 'Project Brutality',
+      (await evaluate(`document.querySelector('${rows} [data-mod-name]').textContent.trim()`)) ===
+        'Project Brutality',
       'Lost dependency'
     )
     await capture('protocol-files')
@@ -536,6 +554,13 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 4)
     assert.equal(writes.length, 0, 'Adding catalogue files persisted data before Create Protocol')
 
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('${rows} input, ${rows} [role="combobox"]').length`
+      ),
+      0,
+      'Protocol rows still contain metadata editors'
+    )
     await fill('input[name="title"]', 'Bulk selection smoke')
     await click('button', 'Create Protocol')
     await waitFor("location.hash === '#/'")
@@ -547,6 +572,11 @@ app.whenReady().then(async () => {
     assert.equal(saved.files[0].configTemplate.md5Hash, 'cfg', 'Lost config template')
     assert.equal(saved.files[0].url, base.url, 'Lost download URL')
     assert.equal(saved.files[0].category, 'gameplay', 'Lost category')
+    assert(
+      !writes.some((write) => /^\/api\/mod-files\/catalog\/\d+$/.test(write.path)),
+      'Saving a protocol edited catalogue metadata'
+    )
+
     assert(
       writes.some((write) => write.path === '/api/configs/copy-for-protocol'),
       'Config template was not seeded'
@@ -588,7 +618,7 @@ app.whenReady().then(async () => {
     await waitFor(`!document.querySelector('${archiveDialog}')`)
     await waitFor(`document.querySelectorAll('${rows}').length === 2`)
     assert.equal(
-      await evaluate(`document.querySelector('${rows} input').value`),
+      await evaluate(`document.querySelector('${rows} [data-mod-name]').textContent.trim()`),
       base.name,
       'Import replaced the existing protocol list'
     )
@@ -645,7 +675,60 @@ app.whenReady().then(async () => {
       await waitFor(`!document.querySelector('${archiveDialog}')`)
       assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 5)
     }
+    await dismissToasts()
+    await evaluate(
+      `document.querySelector('[data-testid="protocol-file-list"]').scrollIntoView({ block: 'center' })`
+    )
     await capture('imported-protocol-files')
+
+    // Missing files can be located, but the same filename with another hash is rejected.
+    await evaluate(`(() => {
+      const pack = {
+        format: 'uac-modpack', version: '1.1',
+        game: { title: 'Locate test', doomVersionSlug: 'doom2', sourcePort: 'gzdoom' },
+        files: [{ name: 'plain.pk3', hashValue: 'disk-target' }]
+      }
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([JSON.stringify(pack)], 'missing.json', { type: 'application/json' }))
+      document.querySelector('input[name="title"]').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }))
+    })()`)
+    await waitFor(
+      `document.querySelectorAll('${rows}').length === 1 && document.querySelector('${rows}').textContent.includes('missing')`
+    )
+    await dismissToasts()
+    nextPickerResult = { canceled: false, filePaths: ['/fixture/plain.pk3'] }
+    await click(`${rows} button`, 'Locate file')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Import and add')
+    await waitFor(`document.body.textContent.includes('These files do not match')`)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 1)
+    assert((await evaluate(`document.querySelector('${rows}').textContent`)).includes('missing'))
+    await click(`${fileDialog} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    nextPickerResult = { canceled: false, filePaths: ['/fixture/target.pk3'] }
+    await click(`${rows} button`, 'Locate file')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Import and add')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    await waitFor(`!document.querySelector('${rows}').textContent.includes('missing')`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${rows}').length`),
+      1,
+      'Locating a missing file appended another row'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('${rows} input, ${rows} [role="combobox"]').length`
+      ),
+      0
+    )
+    await dismissToasts()
+    await click(`${rows} button[aria-label^="Remove "]`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 0`)
+    assert(
+      catalog.some((file) => file.hashValue === 'disk-target'),
+      'Removing a protocol row deleted the catalogue file'
+    )
     catalog = [base, addon, sidecar, hud, missing]
 
     // Fetch failures, missing dependencies and an empty collection have usable states.
@@ -747,7 +830,7 @@ app.whenReady().then(async () => {
     )
     assert.equal(errors.length, 0)
     console.log(
-      'Protocol bulk-selection smoke passed: category counts, selections across categories and search, a 294-file collection, selection order, dependencies, metadata, cancellation, stale-selection recovery, native browse, and save.'
+      'Protocol file flow smoke passed: bulk selection and categories, a 294-file collection, archive extraction and import-as-is, file metadata, reuse, cancellation, hash-checked location, read-only rows, and saving without catalogue edits.'
     )
     if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
     clearTimeout(deadline)

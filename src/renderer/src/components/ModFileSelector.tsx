@@ -1,17 +1,7 @@
 import { useTranslate } from '@tolgee/react'
-import { getTranslate } from '@/lib/i18n'
 import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Combobox } from '@/components/ui/combobox'
 import {
   FolderOpenIcon,
   PlusIcon,
@@ -22,15 +12,9 @@ import {
 } from 'lucide-react'
 import { isInAppDownloadUrl } from '@shared/mod-download-url'
 import type { IModFile } from '@shared/schema'
-import {
-  appendProtocolFiles,
-  resolveModFileSelection,
-  hydrateMissingProtocolFiles
-} from '@shared/mod-file-selection'
+import { appendProtocolFiles, hydrateMissingProtocolFiles } from '@shared/mod-file-selection'
 import { useProtocolFileImport } from '@/hooks/useProtocolFileImport'
 import { ModFilePicker } from '@/components/ModFilePicker'
-import { notifyMissingSelectionDependencies } from '@/lib/install/catalogSelection'
-import { useToast } from '@/hooks/use-toast'
 import { api } from '@/api'
 import type { FileReorderHandlers } from '@/hooks/useFileReorder'
 
@@ -54,14 +38,11 @@ export function ModFileSelector({
 }: ModFileSelectorProps): React.ReactElement {
   const { t } = useTranslate('desktop')
 
-  const { toast } = useToast()
   const [pickerOpen, setPickerOpen] = useState(false)
   const { data: catalogFiles = [] } = useQuery({
     queryKey: ['/api/mod-files/catalog'],
     queryFn: () => api.getModFileCatalog()
   })
-
-  const selectableFiles = catalogFiles.filter((f) => !f.sidecarOnly)
 
   const diskImport = useProtocolFileImport((selected) =>
     onChange(appendProtocolFiles(hydrateMissingProtocolFiles(value, selected), selected))
@@ -81,79 +62,6 @@ export function ModFileSelector({
     }))
 
     onChange(updatedFiles)
-  }
-
-  const handleUpdateFile = (index: number, field: keyof IModFile, newValue: string): void => {
-    const newFiles = [...value]
-    const updatedFile = {
-      ...newFiles[index],
-      [field]: newValue
-    }
-
-    updatedFile.fileName =
-      field === 'name'
-        ? newValue
-        : updatedFile.name ||
-          (updatedFile.filePath ? updatedFile.filePath.split(/[\\/]/).pop() : '')
-
-    if (field === 'filePath') {
-      const fileName = newValue.split(/[\\/]/).pop() || ''
-      const extension = fileName.split('.').pop()?.toUpperCase() || ''
-      if (extension === 'ZIP') {
-        updatedFile.fileType = 'ZIP'
-      } else if (extension === 'PK3' || extension === 'IPK3') {
-        updatedFile.fileType = 'PK3'
-      } else if (extension === 'DEH' || extension === 'BEX') {
-        updatedFile.fileType = 'DEH'
-      } else if (extension === 'WAD') {
-        updatedFile.fileType = 'WAD'
-      }
-    }
-
-    updatedFile.isRequired = updatedFile.isRequired !== undefined ? updatedFile.isRequired : true
-
-    newFiles[index] = updatedFile
-    onChange(newFiles)
-  }
-
-  const handleSelectCatalogFile = (index: number, catalogFileId: number): void => {
-    const { t } = getTranslate('desktop')
-
-    const catalogFile = catalogFiles.find((f) => f.id === parseInt(catalogFileId + '', 10))
-    if (!catalogFile) return
-
-    const newFiles = [...value]
-    const selection = resolveModFileSelection(catalogFiles, [catalogFileId])
-    const filesToInsert = selection.files
-    const otherFiles = newFiles.filter((_, i) => i !== index)
-    const deduped = appendProtocolFiles(otherFiles, filesToInsert).slice(otherFiles.length)
-    notifyMissingSelectionDependencies(selection, toast)
-
-    if (deduped.length < filesToInsert.length) {
-      toast({
-        title: 'SYSTEM: dupe_skipped',
-        description:
-          filesToInsert.length === 1
-            ? t(
-                'install.selector.thatFileIsAlreadyInThisProtocol',
-                'That file is already in this protocol.'
-              )
-            : t(
-                'install.selector.skippedOneOrMoreFilesAlreadyInThisProtocol',
-                'Skipped one or more files already in this protocol.'
-              ),
-        variant: 'default'
-      })
-    }
-
-    if (deduped.length === 0) return
-
-    newFiles.splice(index, 1, ...deduped)
-    onChange(newFiles)
-  }
-
-  const handleBrowseFile = async (index?: number): Promise<void> => {
-    await diskImport.browse(index === undefined ? undefined : value[index])
   }
 
   return (
@@ -197,6 +105,7 @@ export function ModFileSelector({
           onDrop={handleDrop}
         >
           {value.map((file, index) => {
+            const label = file.name || file.fileName || t('install.files.unnamed', 'Unnamed')
             const isDragged = draggedIndex === index
             const showPlaceholderBefore = insertionIndex === index && draggedIndex !== index
 
@@ -230,36 +139,23 @@ export function ModFileSelector({
                     <GripVertical className="h-4 w-4" />
                   </button>
 
-                  <div className="text-app-muted text-xs font-semibold font-mono w-4 text-center shrink-0">
+                  <div className="text-app-muted text-xs font-semibold font-mono w-6 text-center shrink-0">
                     {index + 1}
                   </div>
 
-                  <div className="flex-1 flex items-center gap-1">
-                    <Input
-                      placeholder={t('install.selector.prettyName', 'Pretty name')}
-                      value={file.name || ''}
-                      onChange={(e) => handleUpdateFile(index, 'name', e.target.value)}
-                      className="bg-app-primary border-app"
-                    />
+                  <div className="flex-1 min-w-0 flex items-center gap-2">
+                    <span
+                      data-mod-name
+                      className="truncate font-medium text-app-primary"
+                      title={file.fileName || label}
+                    >
+                      {label}
+                    </span>
                     {file.version && (
                       <span className="text-xs text-app-muted whitespace-nowrap shrink-0">
                         ({file.version})
                       </span>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => file.url && window.open(file.url, '_blank')}
-                      className={`p-1 h-8 w-8 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity ${file.url ? 'text-app-muted hover:text-app-primary' : 'text-app-muted/30 cursor-not-allowed'}`}
-                      title={file.url || t('install.selector.noUrl', 'No URL')}
-                      type="button"
-                    >
-                      {file.url && isInAppDownloadUrl(file.url) ? (
-                        <Download className="h-4 w-4" />
-                      ) : (
-                        <ExternalLink className="h-4 w-4" />
-                      )}
-                    </Button>
                     {!file.filePath && (
                       <span className="text-xs bg-red-900/50 text-red-300 px-1.5 py-0.5 rounded shrink-0">
                         {t('install.selector.missing', 'missing')}
@@ -267,47 +163,41 @@ export function ModFileSelector({
                     )}
                   </div>
 
-                  <div className="w-24">
-                    <Select
-                      value={file.fileType}
-                      onValueChange={(value) => handleUpdateFile(index, 'fileType', value)}
+                  {!file.filePath && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      aria-label={t('install.files.locate', 'Locate {name}', { name: label })}
+                      onClick={() => void diskImport.browse(file)}
+                      className="border-app shrink-0"
                     >
-                      <SelectTrigger className="bg-app-primary border-app">
-                        <SelectValue placeholder={t('install.selector.type', 'Type')} />
-                      </SelectTrigger>
-                      <SelectContent className="bg-app-secondary border-app">
-                        <SelectItem value="WAD">WAD</SelectItem>
-                        <SelectItem value="PK3">PK3</SelectItem>
-                        <SelectItem value="ZIP">ZIP</SelectItem>
-                        <SelectItem value="DEH">DEH</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <Button
-                    variant="outline"
-                    onClick={() => handleBrowseFile(index)}
-                    className="border-app shrink-0 opacity-40 group-hover:opacity-100 transition-opacity"
-                    type="button"
-                  >
-                    <FolderOpenIcon className="h-4 w-4" />
-                  </Button>
-
-                  <div className="w-32">
-                    <Combobox
-                      value=""
-                      onValueChange={(value) => {
-                        if (value) handleSelectCatalogFile(index, parseInt(value, 10))
-                      }}
-                      options={selectableFiles.map((f) => ({
-                        value: f.id.toString(),
-                        label: f.name + (f.version ? ` (${f.version})` : '')
-                      }))}
-                      placeholder={t('install.selector.catalog', 'Catalog...')}
-                      className="bg-app-primary border-app"
-                      disabled={selectableFiles.length === 0}
-                    />
-                  </div>
+                      <FolderOpenIcon className="h-4 w-4 mr-2" />
+                      {t('install.files.locateFile', 'Locate file')}
+                    </Button>
+                  )}
+                  <span className="shrink-0 rounded bg-app-secondary px-2 py-1 text-xs font-mono text-app-muted">
+                    {file.fileType || 'WAD'}
+                  </span>
+                  {file.url && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => window.open(file.url, '_blank')}
+                      aria-label={t('install.files.openSource', 'Open source for {name}', {
+                        name: label
+                      })}
+                      className="p-1 h-8 w-8 shrink-0 text-app-muted opacity-40 group-hover:opacity-100 transition-opacity"
+                      title={file.url}
+                      type="button"
+                    >
+                      {isInAppDownloadUrl(file.url) ? (
+                        <Download className="h-4 w-4" />
+                      ) : (
+                        <ExternalLink className="h-4 w-4" />
+                      )}
+                    </Button>
+                  )}
 
                   <Button
                     variant="ghost"
@@ -340,7 +230,7 @@ export function ModFileSelector({
         onOpenChange={setPickerOpen}
         existingFiles={value}
         onAdd={(selected) => onChange(appendProtocolFiles(value, selected))}
-        onBrowse={() => void handleBrowseFile()}
+        onBrowse={() => void diskImport.browse()}
       />
     </div>
   )

@@ -723,5 +723,8 @@
   "install.picker.categoryFilters": "Filter by category",
   "install.picker.noFilterResults": "No mod files match these filters.",
   "install.import.wrongVersion": "These files do not match \"{name}\". Choose the required version.",
-  "install.import.importAndAdd": "Import and add"
+  "install.import.importAndAdd": "Import and add",
+  "install.files.locate": "Locate {name}",
+  "install.files.locateFile": "Locate file",
+  "install.files.openSource": "Open source for {name}"
 }
