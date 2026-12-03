@@ -1,0 +1,458 @@
+// Exercise protocol file selection with a disposable profile and fixture APIs.
+// This never starts the real backend or reads/writes the user's collection.
+const { app, BrowserWindow, ipcMain, session } = require('electron')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const root = path.resolve(__dirname, '../..')
+const renderer = path.join(root, 'out/renderer/index.html')
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-protocols-electron-'))
+const screenshotDirectory = process.env.UAC_PROTOCOLS_SCREENSHOT_DIR
+app.setPath('userData', profile)
+app.disableHardwareAcceleration()
+const deadline = setTimeout(() => app.exit(1), 90000)
+let window
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function evaluate(expression) {
+  try {
+    return await window.webContents.executeJavaScript(expression)
+  } catch (error) {
+    throw new Error(`Renderer expression failed: ${expression.slice(0, 600)}`, { cause: error })
+  }
+}
+async function waitFor(expression, description = expression) {
+  const end = Date.now() + 10000
+  while (Date.now() < end) {
+    if (await evaluate(expression)) return
+    await pause(40)
+  }
+  throw new Error(`Timed out: ${description}`)
+}
+async function click(selector, text) {
+  const point = await evaluate(`(async () => {
+    const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && (${JSON.stringify(text)} === undefined || el.textContent.trim() === ${JSON.stringify(text)}))
+    if (!element) throw new Error('Missing fixture control: ' + ${JSON.stringify(selector)})
+    const animations = []
+    for (let parent = element; parent; parent = parent.parentElement) {
+      animations.push(...parent.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity))
+    }
+    await Promise.allSettled(animations.map(animation => animation.finished))
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const rect = element.getBoundingClientRect()
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+  })()`)
+  const zoom = window.webContents.getZoomFactor()
+  const inputPoint = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...inputPoint })
+  window.webContents.sendInputEvent({
+    type: 'mouseDown',
+    button: 'left',
+    clickCount: 1,
+    ...inputPoint
+  })
+  window.webContents.sendInputEvent({
+    type: 'mouseUp',
+    button: 'left',
+    clickCount: 1,
+    ...inputPoint
+  })
+  await pause(50)
+}
+async function fill(selector, value) {
+  await click(selector)
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A', modifiers: ['control'] })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] })
+  await waitFor(
+    `(() => { const input = document.querySelector(${JSON.stringify(selector)}); return input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length })()`
+  )
+  if (value) await window.webContents.insertText(value)
+  else {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
+  }
+  await waitFor(
+    `document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}`
+  )
+}
+async function rectangle(selector) {
+  return evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)})
+    if (!element?.getClientRects().length) throw new Error('Hidden or missing: ' + ${JSON.stringify(selector)})
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return { x, y, width, height }
+  })()`)
+}
+async function capture(name) {
+  if (!screenshotDirectory) return
+  await evaluate(`(async () => {
+    const animations = document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+    await Promise.allSettled(animations.map(animation => animation.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })()`)
+  fs.mkdirSync(screenshotDirectory, { recursive: true })
+  // Offscreen Chromium can retire a compositor surface during native resize or
+  // zoom. Retry that transient capture failure; interaction assertions still fail normally.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const screenshot = await window.webContents.capturePage()
+      fs.writeFileSync(path.join(screenshotDirectory, `${name}.png`), screenshot.toPNG())
+      return
+    } catch (error) {
+      if (!String(error).includes('UnknownVizError') || attempt === 2) throw error
+      await pause(100)
+    }
+  }
+}
+
+async function key(keyCode) {
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  await pause(60)
+}
+
+const picker = '[data-testid="mod-file-picker"]'
+const rows = '[data-drag-index]'
+const base = {
+  id: 1,
+  name: 'Project Brutality',
+  version: '3.0',
+  fileType: 'PK3',
+  fileName: 'Project_Brutality.pk3',
+  filePath: 'files/Project_Brutality.pk3',
+  hashValue: 'base',
+  url: 'https://example.com/pb',
+  category: 'gameplay',
+  configTemplate: { configFile: 'pb.cfg', md5Hash: 'cfg' }
+}
+const addon = {
+  id: 2,
+  name: 'Flashlight',
+  version: '1.2',
+  fileType: 'PK3',
+  fileName: 'Flashlight.pk3',
+  filePath: 'files/Flashlight.pk3',
+  hashValue: 'addon',
+  loadOrder: { base: 1, addon: 2 },
+  url: 'https://example.com/flashlight'
+}
+const sidecar = {
+  id: 3,
+  name: 'PB Compatibility Patch',
+  fileType: 'PK3',
+  sidecarOnly: true,
+  fileName: 'PB_Patch.pk3',
+  filePath: 'files/PB_Patch.pk3',
+  hashValue: 'patch',
+  loadOrder: { base: 1, patch: 2 }
+}
+const hud = {
+  id: 4,
+  name: 'Minimal HUD',
+  fileName: 'hud.pk3',
+  filePath: 'files/hud.pk3',
+  hashValue: 'hud',
+  fileType: 'PK3'
+}
+const stale = {
+  id: 5,
+  name: 'Removed during selection',
+  fileName: 'old.wad',
+  filePath: 'files/old.wad',
+  hashValue: 'old'
+}
+const missing = {
+  id: 6,
+  name: 'Missing dependency example',
+  fileName: 'missing.pk3',
+  filePath: 'files/missing.pk3',
+  hashValue: 'missing'
+}
+let catalog = [base, addon, sidecar, hud, stale, missing]
+let failCatalog = false
+const selections = []
+const writes = []
+const errors = []
+const settings = {
+  language: 'en',
+  theme: 'dark',
+  uiScale: 100,
+  defaultView: 'grid',
+  modsDirectory: '/fixture/mods',
+  wadFilesDirectory: '/fixture/wads',
+  savegamesPath: '/fixture/saves',
+  configPath: '/fixture/uac',
+  sourcePorts: [{ id: 'gzdoom', name: 'GZDoom', executablePath: '/fixture/gzdoom' }],
+  defaultSourcePortId: 'gzdoom',
+  defaultDoomVersionId: 'doom2',
+  registryLookupEnabled: false,
+  autoUpdateEnabled: false,
+  showLaunchPreview: true,
+  databaseLinkPresets: []
+}
+const versions = [
+  { id: 'doom2', name: 'Doom II', slug: 'doom2', defaultIwad: '/fixture/doom2.wad' }
+]
+const player = { rank: 'cadet', achievements: {}, stats: {} }
+
+async function setSearch(value) {
+  await evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(`${picker} input`)})
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await pause(80)
+}
+
+async function check(id) {
+  await click(`${picker} [data-mod-file-id="${id}"] [role="checkbox"]`)
+}
+
+ipcMain.on('get-first-run', (event) => {
+  event.returnValue = false
+})
+ipcMain.handle('get-app-version', () => '1.1.0')
+ipcMain.handle('get-install-type', () => ({ isAppImage: false, isSystemInstalled: true }))
+ipcMain.handle('set-zoom-factor', () => {})
+
+app.whenReady().then(async () => {
+  try {
+    const isolated = session.fromPartition('protocols-smoke')
+    isolated.webRequest.onBeforeRequest(
+      { urls: ['http://*/*', 'https://*/*'] },
+      (details, callback) => {
+        callback({ cancel: !details.url.startsWith('http://localhost:7666/') })
+      }
+    )
+    await isolated.protocol.handle('http', async (request) => {
+      const url = new URL(request.url)
+      assert.equal(url.origin, 'http://localhost:7666')
+      let result = []
+      let status = 200
+      if (request.method === 'OPTIONS') result = {}
+      else if (url.pathname === '/api/settings') result = settings
+      else if (url.pathname === '/api/versions') result = versions
+      else if (url.pathname === '/api/first-run') result = { isFirstRun: false }
+      else if (url.pathname.startsWith('/api/player-data')) result = player
+      else if (url.pathname === '/api/dialog/open') result = { canceled: true, filePaths: [] }
+      else if (url.pathname === '/api/mod-files/catalog' && request.method === 'GET') {
+        status = failCatalog ? 500 : 200
+        result = failCatalog ? { message: 'Fixture catalog failure' } : catalog
+      } else if (url.pathname === '/api/mod-files/selection') {
+        const { fileIds } = await request.json()
+        selections.push(fileIds)
+        if (fileIds.includes(5)) {
+          catalog = catalog.filter((file) => file.id !== 5)
+          status = 409
+          result = { message: 'Fixture stale selection' }
+        } else {
+          let files
+          if (fileIds.join(',') === '2,3') files = [base, addon, sidecar]
+          else files = fileIds.map((id) => catalog.find((file) => file.id === id))
+          assert(files.every(Boolean), 'Unexpected selection request')
+          result = {
+            files: files.map((file) => ({ ...file, isRequired: true })),
+            missingFileIds: [],
+            missingDependencyHashes: fileIds.includes(6) ? ['absent'] : []
+          }
+        }
+      } else if (url.pathname === '/api/configs/copy-for-protocol') {
+        writes.push({ path: url.pathname, data: await request.json() })
+        result = { configFile: 'protocol.cfg', templateHash: 'cfg' }
+      } else if (url.pathname === '/api/protocols' && request.method === 'POST') {
+        const data = await request.json()
+        writes.push({ path: url.pathname, data })
+        result = { ...data.protocol, id: 'created' }
+      } else if (request.method !== 'GET') {
+        writes.push({ path: url.pathname, data: await request.json() })
+        result = {}
+      }
+      return new Response(JSON.stringify(result), {
+        status,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type'
+        }
+      })
+    })
+    window = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        session: isolated,
+        sandbox: true,
+        contextIsolation: true,
+        offscreen: true,
+        backgroundThrottling: false,
+        preload: path.join(root, 'out/preload/index.js')
+      }
+    })
+    window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
+    )
+
+    await click('button', 'Add files')
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 6`)
+    await setSearch('flash')
+    await check(2)
+    await setSearch('compatibility')
+    await check(3)
+    await setSearch('no matching file')
+    await waitFor(`document.querySelector('${picker}').textContent.includes('No mod files match')`)
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('2 selected')
+    )
+    await setSearch('')
+    await capture('bulk-picker')
+    window.setSize(1024, 640)
+    await waitFor('innerHeight === 640')
+    await waitFor(`(() => {
+      const bounds = document.querySelector('${picker}').getBoundingClientRect()
+      return bounds.y >= 0 && bounds.bottom <= innerHeight + 1
+    })()`)
+    const modalBounds = await rectangle(picker)
+    assert(
+      modalBounds.y >= 0 && modalBounds.y + modalBounds.height <= 640,
+      'Picker overflows a compact window'
+    )
+    await capture('bulk-picker-compact')
+    window.setSize(1280, 900)
+    await waitFor('innerHeight === 900')
+    assert.equal(writes.length, 0, 'Selecting files wrote to storage')
+    await click(`${picker} button`, 'Add selected (2)')
+    await waitFor(`!document.querySelector('${picker}')`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 3`)
+    assert.deepEqual(selections[0], [2, 3])
+    assert(
+      (await evaluate(`document.querySelector('${rows}').textContent`)).includes('(3.0)'),
+      'Lost version metadata'
+    )
+    assert(
+      (await evaluate(`document.querySelector('${rows} input').value`)) === 'Project Brutality',
+      'Lost dependency'
+    )
+    await capture('protocol-files')
+
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${picker} [data-mod-file-id="1"] [role="checkbox"]').disabled`
+      ),
+      true
+    )
+    await setSearch('HUD')
+    await click(`${picker} button`, 'Select visible')
+    await click(`${picker} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${picker}')`)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 3)
+
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('0 selected'),
+      'Cancel retained selections'
+    )
+    await setSearch('HUD')
+    await click(`${picker} button`, 'Select visible')
+    await click(`${picker} button`, 'Add selected (1)')
+    await waitFor(`document.querySelectorAll('${rows}').length === 4`)
+    await waitFor(`!document.querySelector('${picker}')`)
+
+    // A catalogue deletion between selection and confirmation is recoverable.
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    await check(5)
+    await click(`${picker} button`, 'Add selected (1)')
+    await waitFor(`!!document.querySelector('${picker} [role="alert"]')`)
+    await waitFor(`!document.querySelector('${picker} [data-mod-file-id="5"]')`)
+    assert(
+      (await evaluate(`document.querySelector('${picker}').textContent`)).includes('0 selected')
+    )
+    await click(`${picker} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${picker}')`)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 4)
+
+    // Native browsing remains available, and cancelling it adds no empty row.
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    await click(`${picker} button`, 'Add file from disk')
+    await pause(200)
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 4)
+    assert.equal(writes.length, 0, 'Adding catalogue files persisted data before Create Protocol')
+
+    await fill('input[name="title"]', 'Bulk selection smoke')
+    await click('button', 'Create Protocol')
+    await waitFor("location.hash === '#/'")
+    const saved = writes.find((write) => write.path === '/api/protocols').data
+    assert.deepEqual(
+      saved.files.map((file) => file.hashValue),
+      ['base', 'addon', 'patch', 'hud']
+    )
+    assert.equal(saved.files[0].configTemplate.md5Hash, 'cfg', 'Lost config template')
+    assert.equal(saved.files[0].url, base.url, 'Lost download URL')
+    assert.equal(saved.files[0].category, 'gameplay', 'Lost category')
+    assert(
+      writes.some((write) => write.path === '/api/configs/copy-for-protocol'),
+      'Config template was not seeded'
+    )
+    // Fetch failures, missing dependencies and an empty collection have usable states.
+    failCatalog = true
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
+    )
+    await click('button', 'Add files')
+    await waitFor(
+      `document.querySelector('${picker}')?.textContent.includes('Could not load your mod files.')`
+    )
+    failCatalog = false
+    await click(`${picker} button`, 'Retry')
+    await waitFor(`document.querySelectorAll('${picker} [role="checkbox"]').length === 5`)
+    await check(6)
+    await click(`${picker} button`, 'Add selected (1)')
+    await waitFor(`!document.querySelector('${picker}')`)
+    await waitFor("document.body.textContent.includes('Some dependencies are missing')")
+    assert.equal(await evaluate(`document.querySelectorAll('${rows}').length`), 1)
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('${picker}')`)
+    await key('Escape')
+    await waitFor(`!document.querySelector('${picker}')`)
+
+    catalog = []
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
+    )
+    await click('button', 'Add files')
+    await waitFor(
+      `document.querySelector('${picker}')?.textContent.includes('Your catalogue is empty.')`
+    )
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${picker} [role="checkbox"]').length`),
+      0
+    )
+    assert.equal(errors.length, 0)
+    console.log(
+      'Protocol bulk-selection smoke passed: search, selection order, dependencies, metadata, deduplication, cancellation, stale-selection recovery, native browse, and save.'
+    )
+    if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
+    clearTimeout(deadline)
+    app.exit(0)
+  } catch (error) {
+    console.error(error)
+    try {
+      await capture('failure')
+    } catch {}
+    clearTimeout(deadline)
+    app.exit(1)
+  }
+})
