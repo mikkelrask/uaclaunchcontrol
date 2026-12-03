@@ -2,7 +2,7 @@ import { getCatalogColumnLabel } from '@/lib/i18n/catalog-labels'
 import { getCategoryLabel } from '@/lib/i18n/catalog-labels'
 import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
@@ -15,7 +15,7 @@ import { DataTable } from '@/components/ui/data-table'
 import { Button } from '@/components/ui/button'
 import { getCatalogColumns } from '@/components/catalog-columns'
 import type { IModFile, CatalogFileDeleteOutcome } from '@shared/schema'
-import { Upload } from 'lucide-react'
+import { Loader2, Plus, Upload } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/api'
 import { CATEGORIES } from '@shared/categories'
@@ -31,6 +31,7 @@ import { AddFileDialog } from '@/components/catalog/AddFileDialog'
 import { EditFileDialog } from '@/components/catalog/EditFileDialog'
 import { DeleteConfirmDialog } from '@/components/catalog/DeleteConfirmDialog'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
+import { setPendingProtocolFiles } from '@/lib/install/pendingProtocolFiles'
 
 import { createLogger } from '@shared/logger'
 
@@ -152,6 +153,42 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   const [fileTypeFilter, setFileTypeFilter] = useState<string>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [isPreparingProtocol, setIsPreparingProtocol] = useState(false)
+  const preparingProtocol = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const handleCreateProtocol = async (): Promise<void> => {
+    if (preparingProtocol.current || selectedIds.length === 0) return
+    preparingProtocol.current = true
+    setIsPreparingProtocol(true)
+    try {
+      const selection = await api.resolveModFileSelection(selectedIds.map(Number))
+      if (!mounted.current) return
+      setSelectedIds([])
+      setPendingProtocolFiles(selection)
+    } catch (error: unknown) {
+      if (!mounted.current) return
+      log.error('Failed to prepare protocol from catalogue selection:', error)
+      toast({
+        title: t('catalog.selection.prepareFailed', 'Could not prepare protocol'),
+        description: t(
+          'catalog.selection.tryAgain',
+          'Check your selected files and try again. Your catalogue will be refreshed.'
+        ),
+        variant: 'destructive'
+      })
+      await queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog'] })
+    } finally {
+      preparingProtocol.current = false
+      if (mounted.current) setIsPreparingProtocol(false)
+    }
+  }
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -327,19 +364,41 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        className="flex flex-wrap items-center justify-between gap-3"
+        aria-busy={isPreparingProtocol}
+      >
         <span className="text-sm text-app-secondary" aria-live="polite">
           {t('catalog.selection.selectedCount', '{count} selected', { count: selectedIds.length })}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={selectedIds.length === 0}
-          onClick={() => setSelectedIds([])}
-        >
-          {t('catalog.selection.clear', 'Clear selection')}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={selectedIds.length === 0 || isPreparingProtocol}
+            onClick={() => setSelectedIds([])}
+          >
+            {t('catalog.selection.clear', 'Clear selection')}
+          </Button>
+          <Button
+            data-testid="create-protocol-from-catalog"
+            type="button"
+            size="sm"
+            className="bg-accent-highlight"
+            disabled={selectedIds.length === 0 || isPreparingProtocol}
+            onClick={() => void handleCreateProtocol()}
+          >
+            {isPreparingProtocol ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Plus className="h-4 w-4 mr-2" />
+            )}
+            {isPreparingProtocol
+              ? t('catalog.selection.preparing', 'Preparing…')
+              : t('catalog.selection.createProtocol', 'Create Protocol')}
+          </Button>
+        </div>
       </div>
 
       {(() => {
@@ -370,7 +429,8 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
               ids: selectedIds,
               onChange: setSelectedIds,
               getId: (file) => String(file.id),
-              getLabel: (file) => file.name || file.fileName || String(file.id)
+              getLabel: (file) => file.name || file.fileName || String(file.id),
+              disabled: isPreparingProtocol
             }}
             searchKey="name"
             searchPlaceholder={t('catalog.manager.searchCatalog', 'Search catalog...')}
@@ -425,6 +485,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
                 {files.some((f) => f.sidecarOnly) && (
                   <label className="flex items-center gap-2 text-sm text-app-muted cursor-pointer whitespace-nowrap">
                     <Checkbox
+                      aria-label={t('catalog.manager.sidecars', 'Sidecars')}
                       checked={showSidecarOnly}
                       onCheckedChange={(checked) => setShowSidecarOnly(checked === true)}
                     />

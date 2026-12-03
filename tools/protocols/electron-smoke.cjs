@@ -177,6 +177,8 @@ const missing = {
 }
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
+let failNextSelection = false
+let delayNextSelection = 0
 let nextPickerResult = { canceled: true, filePaths: [] }
 const archiveScans = []
 const archiveFiles = [
@@ -355,13 +357,25 @@ app.whenReady().then(async () => {
       } else if (url.pathname === '/api/mod-files/selection') {
         const { fileIds } = await request.json()
         selections.push(fileIds)
-        if (fileIds.includes(5)) {
+        if (delayNextSelection) {
+          const delay = delayNextSelection
+          delayNextSelection = 0
+          await pause(delay)
+        }
+        if (failNextSelection) {
+          failNextSelection = false
+          status = 503
+          result = { message: 'Fixture selection failure' }
+        } else if (fileIds.includes(5)) {
           catalog = catalog.filter((file) => file.id !== 5)
           status = 409
           result = { message: 'Fixture stale selection' }
         } else {
           let files
           if (fileIds.join(',') === '2,3') files = [base, addon, sidecar]
+          else if (fileIds.join(',') === '2') files = [base, addon]
+          else if (fileIds.join(',') === '2,4') files = [base, addon, hud]
+          else if (fileIds.join(',') === '3,2') files = [base, sidecar, addon]
           else files = fileIds.map((id) => catalog.find((file) => file.id === id))
           assert(files.every(Boolean), 'Unexpected selection request')
           result = {
@@ -916,6 +930,149 @@ app.whenReady().then(async () => {
     await click(`${modCatalog} button`, 'Clear selection')
     await click('[role="tab"]', 'Configuration')
 
+    // Create Protocol hands the current selection to the existing Configuration tab.
+    catalog = [base, addon, sidecar, hud, stale, missing]
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('[role=tab]')].some(tab => tab.textContent.trim() === 'Mod Files')"
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="2"]')`)
+    const createFromCatalog = `${modCatalog} [data-testid="create-protocol-from-catalog"]`
+    assert.equal(await evaluate(`document.querySelector('${createFromCatalog}').disabled`), true)
+    // Leaving the catalogue while a request is pending must not overwrite the form later.
+    await click(`${modCatalog} [data-row-id="4"] [role="checkbox"]`)
+    delayNextSelection = 350
+    await click(createFromCatalog)
+    await waitFor(`document.querySelector('${createFromCatalog}').disabled`)
+    await click('[role="tab"]', 'Configuration')
+    await pause(450)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${rows}').length`),
+      0,
+      'An abandoned catalogue request changed the form'
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="2"]')`)
+    await click(`${modCatalog} [data-row-id="2"] [role="checkbox"]`)
+    failNextSelection = true
+    delayNextSelection = 250
+    await click(createFromCatalog)
+    await waitFor(`document.querySelector('${createFromCatalog}').disabled`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="2"] [role="checkbox"]').disabled`
+      ),
+      true
+    )
+    await waitFor(
+      `document.body.textContent.includes('Could not prepare protocol') && !document.querySelector('${createFromCatalog}').disabled`
+    )
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes(
+        '1 selected'
+      ),
+      'An API failure lost the selection'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="2"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'checked'
+    )
+    await dismissToasts()
+    await click(`${modCatalog} [data-row-id="4"] [role="checkbox"]`)
+    await capture('mod-files-create-protocol')
+    const writesBeforePrefill = writes.length
+    await click(createFromCatalog)
+    await waitFor(
+      `document.querySelector('[role="tab"][data-state="active"]').textContent.trim() === 'Configuration'`
+    )
+    await waitFor(`document.querySelectorAll('${rows}').length === 3`)
+    assert.deepEqual(selections.at(-1), [2, 4], 'Selection order changed during handoff')
+    assert.deepEqual(
+      await evaluate(
+        `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+      ),
+      [base.name, addon.name, hud.name]
+    )
+    assert.equal(
+      writes.length,
+      writesBeforePrefill,
+      'Create Protocol saved or copied files before review'
+    )
+    await capture('mod-files-prefilled-configuration')
+    await fill('input[name="title"]', 'Created from Mod Files')
+    await click('button', 'Create Protocol')
+    await waitFor("location.hash === '#/'")
+    const fromCatalog = writes.filter((write) => write.path === '/api/protocols').at(-1).data
+    assert.deepEqual(
+      fromCatalog.files.map((file) => file.hashValue),
+      ['base', 'addon', 'hud']
+    )
+    assert.equal(fromCatalog.files[0].configTemplate.md5Hash, 'cfg')
+    assert.equal(fromCatalog.files[0].url, base.url)
+    assert.equal(fromCatalog.files[0].version, '3.0')
+    assert.equal(fromCatalog.protocol.sourcePortId, 'gzdoom')
+    assert.equal(fromCatalog.protocol.doomVersionId, 'doom2')
+
+    // Selecting a sidecar, then hiding it, keeps it in the selection and resolves shared dependencies once.
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      "[...document.querySelectorAll('[role=tab]')].some(tab => tab.textContent.trim() === 'Mod Files')"
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="2"]')`)
+    await click(`${modCatalog} [role="checkbox"][aria-label="Sidecars"]`)
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="3"]')`)
+    await click(`${modCatalog} [data-row-id="3"] [role="checkbox"]`)
+    await click(`${modCatalog} [role="checkbox"][aria-label="Sidecars"]`)
+    await waitFor(`!document.querySelector('${modCatalog} [data-row-id="3"]')`)
+    await click(`${modCatalog} [data-row-id="2"] [role="checkbox"]`)
+    await click(createFromCatalog)
+    await waitFor(`document.querySelectorAll('${rows}').length === 3`)
+    assert.deepEqual(selections.at(-1), [3, 2])
+    assert.deepEqual(
+      await evaluate(
+        `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+      ),
+      [base.name, sidecar.name, addon.name]
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog}')`)
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes(
+        '0 selected'
+      ),
+      'A consumed handoff left stale selections'
+    )
+
+    // Deletion between selection and confirmation removes only the stale ID; valid selections can be retried.
+    await click(`${modCatalog} [data-row-id="5"] [role="checkbox"]`)
+    await click(`${modCatalog} [data-row-id="4"] [role="checkbox"]`)
+    await click(createFromCatalog)
+    await waitFor(
+      `!document.querySelector('${modCatalog} [data-row-id="5"]') && !document.querySelector('${createFromCatalog}').disabled`
+    )
+    assert(
+      (await evaluate(`document.querySelector('${modCatalog}').textContent`)).includes('1 selected')
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${modCatalog} [data-row-id="4"] [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'checked'
+    )
+    await dismissToasts()
+    await click(createFromCatalog)
+    await waitFor(`document.querySelectorAll('${rows}').length === 1`)
+    assert.equal(
+      await evaluate(`document.querySelector('${rows} [data-mod-name]').textContent.trim()`),
+      hud.name
+    )
+
     catalog = []
     await window.loadFile(renderer)
     await evaluate("location.hash = '/install'")
@@ -932,7 +1089,7 @@ app.whenReady().then(async () => {
     )
     assert.equal(errors.length, 0)
     console.log(
-      'Protocol file flow smoke passed: bulk selection and categories, a 294-file collection, archive extraction and import-as-is, file metadata, reuse, cancellation, hash-checked location, read-only rows, and saving without catalogue edits.'
+      'Protocol file flow smoke passed: bulk selection across categories/pages/search, a 294-file collection, catalogue-to-protocol handoff, dependency and metadata preservation, stale-selection recovery and retry, shared imports, hash-checked location, and saving without catalogue edits.'
     )
     if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
     clearTimeout(deadline)

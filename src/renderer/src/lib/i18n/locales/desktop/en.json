@@ -730,5 +730,9 @@
   "catalog.table.selectPage": "Select all files on this page",
   "catalog.table.selectFile": "Select {name}",
   "catalog.selection.selectedCount": "{count} selected",
-  "catalog.selection.clear": "Clear selection"
+  "catalog.selection.clear": "Clear selection",
+  "catalog.selection.prepareFailed": "Could not prepare protocol",
+  "catalog.selection.tryAgain": "Check your selected files and try again. Your catalogue will be refreshed.",
+  "catalog.selection.preparing": "Preparing…",
+  "catalog.selection.createProtocol": "Create Protocol"
 }
