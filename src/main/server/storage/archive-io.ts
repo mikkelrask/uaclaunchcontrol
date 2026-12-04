@@ -12,7 +12,7 @@ import { CONFIG_DIR } from './paths'
 import { resolvePath, computeFileHash, getSettings } from './core'
 import { getModFileCatalog } from './mod-catalog'
 import { resolveLinkedFile } from './library-paths'
-import { mutateCatalog, writeCatalog } from './catalog-persistence'
+import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
 
 interface BatParseResult {
   sourcePortFamily?: string
@@ -537,7 +537,6 @@ async function importArchiveFilesLocked(
       })
     }
 
-    let nextId = Math.max(Date.now(), ...catalog.map((entry) => entry.id + 1))
     for (const file of filesToImport) {
       const moved = movedFilesMap.get(file.tempPath)!
 
@@ -566,7 +565,7 @@ async function importArchiveFilesLocked(
       const fileType = getFileType(moved.fileName)
 
       const catalogEntry: IModFile = {
-        id: nextId++,
+        id: allocateModFileId(catalog),
         name: file.name || moved.fileName.replace(/\.[^.]+$/, ''),
         fileName: moved.fileName,
         filePath: moved.relativePath,

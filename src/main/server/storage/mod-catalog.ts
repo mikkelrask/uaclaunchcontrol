@@ -24,7 +24,7 @@ import { syncDoomVersions } from './doom-versions'
 import { resizeImageIfNeeded } from './image-resize'
 
 import { createLogger } from '@shared/logger'
-import { mutateCatalog, writeCatalog } from './catalog-persistence'
+import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
 import {
   getLocalLibraries,
   libraryFilePath,
@@ -584,7 +584,7 @@ async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileRes
       ...file,
       name,
       fileName,
-      id: Math.max(Date.now(), ...catalog.map((entry) => entry.id + 1)),
+      id: allocateModFileId(catalog),
       hashValue,
       filePath: relativePath, // Use the relative path in mods folder
       loadOrder: file.loadOrder ?? {},

@@ -10,6 +10,18 @@ export function mutateCatalog<T>(operation: () => Promise<T>): Promise<T> {
   return result
 }
 
+/** Legacy IDs are opaque and can exceed MAX_SAFE_INTEGER. Never increment
+ * their maximum: rounding could reuse the same ID for every new import. */
+export function allocateModFileId(files: IModFile[]): number {
+  const used = new Set(files.map((file) => file.id))
+  let candidate = Date.now()
+  if (!Number.isSafeInteger(candidate) || candidate <= 0) candidate = 1
+  while (used.has(candidate)) {
+    candidate = candidate === Number.MAX_SAFE_INTEGER ? 1 : candidate + 1
+  }
+  return candidate
+}
+
 export function storedModFile(file: IModFile): IModFile {
   const { availability: _availability, libraryName: _libraryName, ...stored } = file
   return stored.storage ? { ...stored, filePath: '' } : stored

@@ -313,7 +313,8 @@ app.whenReady().then(async () => {
             let file = catalog.find((entry) => entry.hashValue === source.hashValue)
             if (!file) {
               file = {
-                id: 10 + catalog.length,
+                // Reproduce a file linked before the legacy-ID allocator fix.
+                id: source.hashValue === 'ancient' ? 17803422670702504 : 10 + catalog.length,
                 name: source.fileName.replace(/\.[^.]+$/, ''),
                 fileName: source.fileName,
                 hashValue: source.hashValue,
@@ -426,6 +427,25 @@ app.whenReady().then(async () => {
       'Linking invoked the managed copy endpoint'
     )
     const selected = catalog.find((file) => file.hashValue === 'ancient')
+    // The reported picker failure involved an existing ID above MAX_SAFE_INTEGER.
+    await click('[role="tab"]', 'Configuration')
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('[data-testid="mod-file-picker"]')`)
+    await click(
+      `[data-testid="mod-file-picker"] [data-mod-file-id="${selected.id}"] [role="checkbox"]`
+    )
+    await click('[data-testid="mod-file-picker"] button', 'Add selected (1)')
+    await waitFor(
+      `!document.querySelector('[data-testid="mod-file-picker"]') && !!document.querySelector('[data-testid="protocol-file-list"] [data-drag-index]')`
+    )
+    assert(
+      await evaluate(
+        `document.querySelector('[data-testid="protocol-file-list"]').textContent.includes('Ancient Aliens')`
+      )
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${catalogSelector} [data-row-id="${selected.id}"]')`)
+
     await click(`${catalogSelector} [data-row-id="${selected.id}"] [role="checkbox"]`)
     await click('[data-testid="create-protocol-from-catalog"]')
     await waitFor(
@@ -468,7 +488,9 @@ app.whenReady().then(async () => {
     window.setContentSize(1280, 900)
     window.webContents.setZoomFactor(1)
     await waitFor('innerWidth === 1280 && innerHeight === 900')
-    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await evaluate(
+      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
+    )
     nextFolder = '/fixture/Moved collection'
     await click('[data-action="relink-library"]')
     await waitFor(
@@ -500,6 +522,7 @@ app.whenReady().then(async () => {
         {
           passed: true,
           scenarios: [
+            'legacy numeric ID through picker',
             '294-file preview',
             'search selection persistence',
             'known hash reuse',
