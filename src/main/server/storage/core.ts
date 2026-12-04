@@ -325,7 +325,10 @@ export async function resolveModFilePath(filePath: string): Promise<string> {
 
   const settings = await getSettings()
   const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
-  return path.join(modsDir, resolvedPath)
+  return path.join(
+    modsDir,
+    /[/\\]/.test(resolvedPath) ? resolvedPath : path.join('files', resolvedPath)
+  )
 }
 
 function hashFileStream(resolvedPath: string): Promise<string> {

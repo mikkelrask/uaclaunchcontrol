@@ -99,37 +99,19 @@ export class GameService {
       baseArgs = doomVersion.args.split(' ')
     }
 
-    // Add mod files in order
+    // Refresh linked paths and verify the protocol's pinned content before launch.
+    const resolvedFiles = await storage.resolveProtocolFiles(files)
     const fileArgs: string[] = []
-    if (files.length > 0) {
-      fileArgs.push('-file')
-      files.forEach((file) => {
-        if (file.filePath) {
-          const isAbsolute =
-            path.isAbsolute(file.filePath) ||
-            file.filePath.startsWith('~') ||
-            file.filePath.startsWith('/') ||
-            file.filePath.includes(':')
-
-          debug(`Processing file: ${file.filePath}, isAbsolute: ${isAbsolute}`)
-
-          let fullPath: string
-          if (isAbsolute) {
-            fullPath = path.resolve(storage.resolvePath(file.filePath))
-          } else if (file.filePath.startsWith('files/') || file.filePath.startsWith('files\\')) {
-            const modsDir = storage.resolvePath(settings.modsDirectory || MODS_DIR)
-            fullPath = path.join(modsDir, file.filePath)
-          } else {
-            const modsDir = storage.resolvePath(settings.modsDirectory || MODS_DIR)
-            fullPath = path.join(modsDir, 'files', file.filePath)
-            debug(`Resolved relative file: ${file.filePath} -> ${fullPath} (modsDir: ${modsDir})`)
-          }
-          fileArgs.push(fullPath)
-        } else {
-          log.warn(`File ${file.id} for protocol ${protocol.id} is missing filePath.`)
-        }
-      })
+    for (const file of resolvedFiles) {
+      if (file.storage && (!file.filePath || file.availability !== 'available')) {
+        throw new Error(
+          `Linked file unavailable (${file.availability || 'missing'}): ${file.name || file.fileName}. Reconnect or rescan its library in Mod Files.`
+        )
+      }
+      if (file.filePath) fileArgs.push(await storage.resolveModFilePath(file.filePath))
+      else log.warn(`File ${file.id} for protocol ${protocol.id} is missing filePath.`)
     }
+    if (fileArgs.length > 0) fileArgs.unshift('-file')
 
     // Add save directory
     const saveDir = protocol.saveDirectory || settings.savegamesPath

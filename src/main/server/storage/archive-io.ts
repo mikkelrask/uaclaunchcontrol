@@ -8,9 +8,10 @@ import os from 'os'
 import { open, type Entry, type ZipFile } from 'yauzl'
 import type { IModFile } from '@shared/schema'
 import { getArchiveExtension } from '@shared/archive'
-import { CONFIG_DIR, MOD_FILE_CATALOG } from './paths'
+import { CONFIG_DIR } from './paths'
 import { resolvePath, computeFileHash, getSettings } from './core'
 import { getModFileCatalog } from './mod-catalog'
+import { mutateCatalog, writeCatalog } from './catalog-persistence'
 
 interface BatParseResult {
   sourcePortFamily?: string
@@ -473,7 +474,14 @@ export interface IArchiveImportFile {
   loadOrder: Record<string, number>
 }
 
-export async function importArchiveFiles(
+export function importArchiveFiles(
+  tempDir: string,
+  filesToImport: IArchiveImportFile[]
+): Promise<IModFile[]> {
+  return mutateCatalog(() => importArchiveFilesLocked(tempDir, filesToImport))
+}
+
+async function importArchiveFilesLocked(
   tempDir: string,
   filesToImport: IArchiveImportFile[]
 ): Promise<IModFile[]> {
@@ -506,8 +514,10 @@ export async function importArchiveFiles(
       const relativePath = path.join('files', newFileName)
       const fullPath = path.join(modsDir, relativePath)
 
-      await fs.ensureDir(path.join(modsDir, 'files'))
-      await fs.copy(resolvedTempPath, fullPath, { overwrite: true })
+      if (!catalog.some((entry) => entry.hashValue === hashValue)) {
+        await fs.ensureDir(path.join(modsDir, 'files'))
+        await fs.copy(resolvedTempPath, fullPath, { overwrite: true })
+      }
 
       movedFilesMap.set(file.tempPath, {
         relativePath,
@@ -516,11 +526,15 @@ export async function importArchiveFiles(
       })
     }
 
-    let nextId = Date.now()
+    let nextId = Math.max(Date.now(), ...catalog.map((entry) => entry.id + 1))
     for (const file of filesToImport) {
       const moved = movedFilesMap.get(file.tempPath)!
 
       const existingIndex = catalog.findIndex((entry) => entry.hashValue === moved.hashValue)
+      if (existingIndex >= 0) {
+        importedModFiles.push(catalog[existingIndex])
+        continue
+      }
 
       const resolvedLoadOrder: Record<string, number> = {}
       if (file.loadOrder) {
@@ -564,7 +578,7 @@ export async function importArchiveFiles(
       importedModFiles.push(catalogEntry)
     }
 
-    await fs.writeJSON(MOD_FILE_CATALOG, catalog, { spaces: 2 })
+    await writeCatalog(catalog)
 
     await fs.remove(tempDir)
 

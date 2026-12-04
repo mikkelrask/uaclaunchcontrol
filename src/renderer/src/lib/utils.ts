@@ -1,3 +1,4 @@
+import type { IModFile } from '@shared/schema'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 
@@ -26,7 +27,7 @@ export function buildLaunchCommand(options: {
   executable?: string
   iwad?: string
   doomVersionArgs?: string
-  files?: { filePath?: string; fileName?: string; name?: string }[]
+  files?: Pick<IModFile, 'filePath' | 'fileName' | 'name' | 'storage'>[]
   saveDirectory?: string
   launchParameters?: string
   modsDirectory?: string
@@ -63,6 +64,8 @@ export function buildLaunchCommand(options: {
   const filePaths =
     options.files
       ?.map((f) => {
+        if (f.storage && !f.filePath)
+          return `[unavailable: ${f.name || f.fileName || 'linked file'}]`
         let fp = f.filePath || f.name || f.fileName || ''
         if (fp && options.modsDirectory && !looksAbsolute(fp)) {
           if (fp.startsWith('files/') || fp.startsWith('files\\')) {

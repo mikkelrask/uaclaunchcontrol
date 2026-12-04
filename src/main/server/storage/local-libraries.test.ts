@@ -1,0 +1,237 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import fs from 'fs-extra'
+import os from 'os'
+import path from 'path'
+import type { IModFile, IProtocol, LibraryScan } from '@shared/schema'
+
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
+const fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-libraries-'))
+const root = path.join(fixtureHome, 'Existing mods')
+let storage: typeof import('../storage')
+let linked: IModFile
+let libraryId: string
+
+async function ready(id: string): Promise<LibraryScan> {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const scan = storage.getLibraryScan(id)
+    if (scan.status !== 'scanning') return scan
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('Scan did not complete')
+}
+async function scan(folder = root, recursive = true, id?: string): Promise<LibraryScan> {
+  const started = await storage.startLibraryScan(folder, recursive, id)
+  const result = await ready(started.id)
+  expect(result.status).toBe('ready')
+  return result
+}
+
+beforeAll(async () => {
+  vi.stubEnv('HOME', fixtureHome)
+  vi.stubEnv('USERPROFILE', fixtureHome)
+  storage = await import('../storage')
+  storage.initStorage()
+  await fs.outputFile(path.join(root, 'Maps', 'Ancient.wad'), 'a map collection')
+  await fs.outputFile(path.join(root, 'Gameplay.pk3'), 'gameplay')
+  await fs.outputFile(path.join(root, 'Unpack me.zip'), 'archive handled by regular importer')
+  await fs.outputFile(path.join(root, 'readme.txt'), 'not a mod')
+})
+afterAll(async () => {
+  storage.stopWadWatcher()
+  vi.unstubAllEnvs()
+  await fs.remove(fixtureHome)
+})
+
+describe('linked libraries on real files', () => {
+  it('scans supported files recursively, skips archives and symlink escapes', async () => {
+    await fs.outputFile(path.join(fixtureHome, 'outside.pk3'), 'external')
+    // Windows runners may not have symlink permission.
+    if (process.platform !== 'win32') {
+      await fs.symlink(path.join(fixtureHome, 'outside.pk3'), path.join(root, 'escape.pk3'))
+      await fs.symlink(root, path.join(root, 'cycle'), 'dir')
+    }
+    const result = await scan()
+    expect(result.files.map((file) => file.fileName).sort()).toEqual([
+      'Ancient.wad',
+      'Gameplay.pk3'
+    ])
+    expect(result.skippedArchives).toBe(1)
+    expect(result.processed).toBe(2)
+    expect((await scan(root, false)).files.map((f) => f.fileName)).toEqual(['Gameplay.pk3'])
+  })
+
+  it('adds selected files without a copy and persists a root-relative reference', async () => {
+    const result = await scan()
+    const candidate = result.files.find((f) => f.fileName === 'Ancient.wad')!
+    ;[linked] = await storage.importLibrarySelection(result.id, [candidate.relativePath])
+    libraryId = linked.storage!.libraryId
+    expect(linked.filePath).toBe(path.join(root, 'Maps', 'Ancient.wad'))
+    expect(linked.availability).toBe('available')
+    expect(
+      await fs.readdir(path.join(fixtureHome, '.config/uac/mods/files')).catch(() => [])
+    ).toEqual([])
+    const raw = await fs.readJSON(path.join(fixtureHome, '.config/uac/modFileCatalogue.json'))
+    expect(raw[0].filePath).toBe('')
+    expect(raw[0].storage.relativePath).toBe(path.join('Maps', 'Ancient.wad'))
+    expect(raw[0].availability).toBeUndefined()
+  })
+
+  it('reuses known hashes and serializes concurrent catalogue writes', async () => {
+    const result = await scan(root, true, libraryId)
+    expect(result.files.find((f) => f.fileName === 'Ancient.wad')?.existingId).toBe(linked.id)
+    await storage.importLibrarySelection(
+      result.id,
+      result.files.map((f) => f.relativePath)
+    )
+    await fs.outputFile(path.join(fixtureHome, 'one.pk3'), 'one')
+    await fs.outputFile(path.join(fixtureHome, 'two.pk3'), 'two')
+    const additions = await Promise.all(
+      ['one', 'two'].map((name) =>
+        storage.addModFileToCatalog({ filePath: path.join(fixtureHome, `${name}.pk3`) })
+      )
+    )
+    expect(additions[0].file.id).not.toBe(additions[1].file.id)
+    expect(await storage.getModFileCatalog()).toHaveLength(4)
+  })
+
+  it('saves and reloads protocols with current library paths and no stored absolute path', async () => {
+    await storage.saveProtocol({
+      id: 'linked-test',
+      title: 'Linked',
+      files: [linked]
+    } as IProtocol & { files: IModFile[] })
+    const raw = await fs.readJSON(path.join(fixtureHome, '.config/uac/mods/linked-test.json'))
+    expect(raw.files[0].filePath).toBe('')
+    expect((await storage.getProtocol('linked-test')).files[0].filePath).toBe(linked.filePath)
+    const resolved = await storage.resolveProtocolFiles([
+      { ...linked, storage: undefined, filePath: 'stale.wad' }
+    ])
+    expect(resolved[0].filePath).toBe(linked.filePath)
+  })
+
+  it('preserves metadata but ignores attempts to change linked ownership through edits', async () => {
+    await storage.updateModFileInCatalog(linked.id, {
+      name: 'Renamed',
+      filePath: '/bogus',
+      hashValue: 'bogus',
+      storage: undefined
+    })
+    const current = (await storage.getModFileCatalog()).find((f) => f.id === linked.id)!
+    expect(current.name).toBe('Renamed')
+    expect(current.hashValue).toBe(linked.hashValue)
+    expect(current.filePath).toBe(linked.filePath)
+  })
+
+  it('keeps offline entries, relinks an entire moved root and repairs moved files by hash', async () => {
+    const movedRoot = `${root}-moved`
+    await fs.move(root, movedRoot)
+    expect((await storage.getProtocol('linked-test')).files[0].availability).toBe('offline')
+    await storage.relinkLocalLibrary(libraryId, movedRoot)
+    expect((await storage.getProtocol('linked-test')).files[0].filePath).toBe(
+      path.join(movedRoot, 'Maps', 'Ancient.wad')
+    )
+    await fs.move(path.join(movedRoot, 'Maps/Ancient.wad'), path.join(movedRoot, 'New place.wad'))
+    expect((await storage.getProtocol('linked-test')).files[0].availability).toBe('missing')
+    const result = await scan(movedRoot, true, libraryId)
+    const candidate = result.files.find((f) => f.fileName === 'New place.wad')!
+    const [repaired] = await storage.importLibrarySelection(result.id, [candidate.relativePath])
+    expect(repaired.id).toBe(linked.id)
+    expect(repaired.name).toBe('Renamed')
+    expect((await storage.getProtocol('linked-test')).files[0].filePath).toBe(
+      path.join(movedRoot, 'New place.wad')
+    )
+    await fs.move(movedRoot, root)
+    await storage.relinkLocalLibrary(libraryId, root)
+  })
+
+  it('uses the same resolved paths for saved and test launches', async () => {
+    const { gameService } = await import('../services/gameService')
+    const { fileService } = await import('../services/fileService')
+    const launch = vi.spyOn(fileService, 'launchGame').mockResolvedValue(true)
+    await storage.saveSettings({
+      sourcePorts: [
+        { id: 'test-port', name: 'Test', executablePath: '/fixture/engine', family: 'gzdoom' }
+      ]
+    })
+    expect((await gameService.testLaunch({ sourcePortId: 'test-port' }, [linked])).success).toBe(
+      true
+    )
+    expect(launch.mock.calls[0][1]).toContain(path.join(root, 'New place.wad'))
+    expect((await gameService.launchProtocol('linked-test')).success).toBe(true)
+    expect(launch.mock.calls[1][1]).toContain(path.join(root, 'New place.wad'))
+    await fs.move(root, `${root}-offline`)
+    expect(await gameService.testLaunch({}, [linked])).toMatchObject({
+      success: false,
+      message: expect.stringContaining('Linked file unavailable')
+    })
+    expect(await gameService.launchProtocol('linked-test')).toMatchObject({
+      success: false,
+      message: expect.stringContaining('Linked file unavailable')
+    })
+    expect(launch).toHaveBeenCalledTimes(2)
+    await fs.move(`${root}-offline`, root)
+    launch.mockRestore()
+  })
+
+  it('does not silently replace pinned content and rejects stale scan selections', async () => {
+    const result = await scan(root, true, libraryId)
+    await fs.writeFile(path.join(root, 'New place.wad'), 'a different map collection')
+    const protocol = await storage.getProtocol('linked-test')
+    expect(protocol.files[0].availability).toBe('changed')
+    expect(protocol.files[0].filePath).toBe('')
+    expect(protocol.files[0].hashValue).toBe(linked.hashValue)
+    await expect(storage.importLibrarySelection(result.id, ['New place.wad'])).rejects.toThrow(
+      'changed since scanning'
+    )
+    const newer = await scan(root, true, libraryId)
+    const [newVersion] = await storage.importLibrarySelection(newer.id, ['New place.wad'])
+    expect(newVersion.id).not.toBe(linked.id)
+    expect(newVersion.hashValue).not.toBe(linked.hashValue)
+    expect((await storage.getProtocol('linked-test')).files[0].availability).toBe('changed')
+  })
+
+  it('cancels scans without registering files or libraries', async () => {
+    const before = await storage.getLocalLibraries()
+    const started = await storage.startLibraryScan(root, true, libraryId)
+    storage.cancelLibraryScan(started.id)
+    expect((await ready(started.id)).status).toBe('cancelled')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await expect(storage.importLibrarySelection(started.id, ['Gameplay.pk3'])).rejects.toThrow(
+      'not ready'
+    )
+    expect(await storage.getLocalLibraries()).toEqual(before)
+  })
+
+  it('reuses linked content during archive imports without creating a managed duplicate', async () => {
+    const tempDir = path.join(fixtureHome, 'archive')
+    await fs.outputFile(path.join(tempDir, 'Gameplay.pk3'), 'gameplay')
+    const [file] = await storage.importArchiveFiles(tempDir, [
+      {
+        tempPath: path.join(tempDir, 'Gameplay.pk3'),
+        name: 'Archive metadata',
+        sidecarOnly: false,
+        loadOrder: {}
+      }
+    ])
+    expect(file.storage?.libraryId).toBe(libraryId)
+    expect(file.name).toBe('Gameplay')
+    expect(
+      (await fs.readdir(path.join(fixtureHome, '.config/uac/mods/files'))).some((f) =>
+        f.startsWith('Gameplay')
+      )
+    ).toBe(false)
+  })
+
+  it('never deletes linked originals, even if a caller requests disk deletion or unlinks the root', async () => {
+    const result = await storage.deleteModFileFromCatalog(linked.id, true)
+    expect(result.fileOutcome).toBe('not-requested')
+    expect(await fs.readFile(path.join(root, 'New place.wad'), 'utf8')).toBe(
+      'a different map collection'
+    )
+    await storage.removeLocalLibrary(libraryId)
+    expect(await storage.getLocalLibraries()).toEqual([])
+    expect((await storage.getModFileCatalog()).every((f) => !f.storage)).toBe(true)
+    expect(await fs.readFile(path.join(root, 'Gameplay.pk3'), 'utf8')).toBe('gameplay')
+    expect((await storage.getProtocol('linked-test')).files[0].availability).toBe('offline')
+  })
+})

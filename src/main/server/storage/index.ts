@@ -54,6 +54,7 @@ export {
 
 // Protocols
 export {
+  resolveProtocolFiles,
   saveProtocol,
   getProtocols,
   getProtocol,
@@ -66,3 +67,14 @@ export {
 // Archive I/O
 export { scanArchiveFile, importArchiveFiles } from './archive-io'
 export type { IArchiveScanResult, IArchiveImportFile } from './archive-io'
+
+// Linked local libraries
+export {
+  getLocalLibraries,
+  startLibraryScan,
+  getLibraryScan,
+  cancelLibraryScan,
+  importLibrarySelection,
+  relinkLocalLibrary,
+  removeLocalLibrary
+} from './local-libraries'

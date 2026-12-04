@@ -9,10 +9,12 @@ import { getDoomVersions, saveDoomVersions } from './doom-versions'
 import { getModFileCatalog } from './mod-catalog'
 
 import { createLogger } from '@shared/logger'
+import { resolveLinkedFile } from './library-paths'
+import { storedModFile } from './catalog-persistence'
 
 const log = createLogger('storage/protocols')
 /** Enrich each file in a protocol with catalogue metadata (url, name, version). */
-async function enrichFilesWithCatalog(files: IModFile[]): Promise<IModFile[]> {
+export async function resolveProtocolFiles(files: IModFile[]): Promise<IModFile[]> {
   if (files.length === 0) return files
   try {
     const catalog = await getModFileCatalog()
@@ -22,19 +24,24 @@ async function enrichFilesWithCatalog(files: IModFile[]): Promise<IModFile[]> {
         byHash.set(entry.hashValue, entry)
       }
     }
-    return files.map((f) => {
-      if (!f.hashValue) return f
-      const catalogEntry = byHash.get(f.hashValue)
-      if (!catalogEntry) return f
-      return {
-        ...f,
-        url: f.url || catalogEntry.url || '',
-        name: f.name || catalogEntry.name || '',
-        version: f.version || catalogEntry.version || ''
-      }
-    })
+    return await Promise.all(
+      files.map(async (f) => {
+        const catalogEntry = f.hashValue ? byHash.get(f.hashValue) : undefined
+        if (!catalogEntry) return resolveLinkedFile(f)
+        return {
+          ...f,
+          filePath: catalogEntry.filePath,
+          storage: catalogEntry.storage,
+          availability: catalogEntry.availability,
+          libraryName: catalogEntry.libraryName,
+          url: f.url || catalogEntry.url || '',
+          name: f.name || catalogEntry.name || '',
+          version: f.version || catalogEntry.version || ''
+        }
+      })
+    )
   } catch {
-    return files
+    return files.map((f) => (f.storage ? { ...f, filePath: '', availability: 'offline' } : f))
   }
 }
 
@@ -57,7 +64,11 @@ export async function saveProtocol(
       }
     }
 
-    await fs.writeJSON(filePath, protocolData, { spaces: 2 })
+    await fs.writeJSON(
+      filePath,
+      { ...protocolData, files: protocolData.files.map(storedModFile) },
+      { spaces: 2 }
+    )
     const protocol = { ...protocolData }
     delete (protocol as Record<string, unknown>).files
     return protocol as IProtocol
@@ -87,7 +98,7 @@ export async function getProtocols(): Promise<IProtocol[]> {
           if (!Array.isArray(protocol.files)) {
             protocol.files = []
           }
-          protocol.files = await enrichFilesWithCatalog(protocol.files)
+          protocol.files = await resolveProtocolFiles(protocol.files)
           protocols.push(protocol as IProtocol)
         } catch (err: unknown) {
           log.error(`Error reading protocol file ${filename}:`, err)
@@ -114,7 +125,7 @@ export async function getProtocol(protocolId: string): Promise<IProtocol & { fil
     if (!Array.isArray(data.files)) {
       data.files = []
     }
-    data.files = await enrichFilesWithCatalog(data.files)
+    data.files = await resolveProtocolFiles(data.files)
     return data as IProtocol & { files: IModFile[] }
   } catch (error: unknown) {
     log.error(`Error getting protocol ${protocolId}:`, error)

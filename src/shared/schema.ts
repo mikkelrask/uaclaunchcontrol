@@ -28,6 +28,42 @@ export interface IProtocol {
 
 export type InsertProtocol = Omit<IProtocol, 'id'>
 
+export interface LocalLibrary {
+  id: string
+  name: string
+  rootPath: string
+  includeSubfolders: boolean
+}
+
+export interface LinkedModStorage {
+  kind: 'linked'
+  libraryId: string
+  relativePath: string
+}
+
+export interface LibraryScanFile {
+  relativePath: string
+  fileName: string
+  hashValue: string
+  size: number
+  mtimeMs: number
+  existingId?: number
+}
+
+export interface LibraryScan {
+  id: string
+  rootPath: string
+  includeSubfolders: boolean
+  libraryId?: string
+  status: 'scanning' | 'ready' | 'cancelled' | 'error'
+  processed: number
+  total: number
+  files: LibraryScanFile[]
+  skippedArchives: number
+  warnings: string[]
+  error?: string
+}
+
 export interface IModFile {
   id: number
   name?: string
@@ -46,6 +82,11 @@ export interface IModFile {
   category?: string
   /** Config template from catalog — used to seed protocol-specific copies. */
   configTemplate?: ModConfigTemplate
+  /** Absent for managed files. Library roots are installation-local. */
+  storage?: LinkedModStorage
+  /** Derived at read time; never persisted or exported. */
+  availability?: 'available' | 'missing' | 'changed' | 'offline'
+  libraryName?: string
 }
 
 export type InsertModFile = Omit<IModFile, 'id'>

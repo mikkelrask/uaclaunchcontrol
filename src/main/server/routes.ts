@@ -1,4 +1,5 @@
 import type { Express } from 'express'
+import { z } from 'zod'
 import { createServer, type Server } from 'http'
 import { gameService } from './services/gameService'
 import * as storage from './storage'
@@ -346,6 +347,80 @@ export async function registerRoutes(app: Express): Promise<Server> {
       )
       return res.json({ success: true })
     }, '/api/protocols/:id/playtime')
+  )
+
+  // Linked folders are separate from the managed download/extraction destination.
+  app.get(
+    '/api/local-libraries',
+    wrapRoute(async (_req, res) => {
+      return res.json(await storage.getLocalLibraries())
+    }, '/api/local-libraries')
+  )
+
+  app.post(
+    '/api/local-libraries/scans',
+    wrapRoute(async (req, res) => {
+      const request = z
+        .object({
+          rootPath: z.string().min(1),
+          includeSubfolders: z.boolean(),
+          libraryId: z.string().optional()
+        })
+        .safeParse(req.body)
+      if (!request.success)
+        return res.status(400).json({ message: 'Choose a folder and scan options' })
+      const { rootPath, includeSubfolders, libraryId } = request.data
+      return res
+        .status(202)
+        .json(await storage.startLibraryScan(rootPath, includeSubfolders, libraryId))
+    }, '/api/local-libraries/scans')
+  )
+
+  app.get(
+    '/api/local-libraries/scans/:id',
+    wrapRoute(async (req, res) => {
+      return res.json(storage.getLibraryScan(String(req.params.id)))
+    }, '/api/local-libraries/scans/:id')
+  )
+
+  app.delete(
+    '/api/local-libraries/scans/:id',
+    wrapRoute(async (req, res) => {
+      storage.cancelLibraryScan(String(req.params.id))
+      return res.json({ success: true })
+    }, '/api/local-libraries/scans/:id')
+  )
+
+  app.post(
+    '/api/local-libraries/scans/:id/import',
+    wrapRoute(async (req, res) => {
+      const request = z
+        .object({ relativePaths: z.array(z.string().min(1)).min(1) })
+        .safeParse(req.body)
+      if (!request.success) return res.status(400).json({ message: 'Select files from the scan' })
+      return res.json(
+        await storage.importLibrarySelection(String(req.params.id), request.data.relativePaths)
+      )
+    }, '/api/local-libraries/scans/:id/import')
+  )
+
+  app.put(
+    '/api/local-libraries/:id',
+    wrapRoute(async (req, res) => {
+      const request = z.object({ rootPath: z.string().min(1) }).safeParse(req.body)
+      if (!request.success) return res.status(400).json({ message: 'Choose a library folder' })
+      return res.json(
+        await storage.relinkLocalLibrary(String(req.params.id), request.data.rootPath)
+      )
+    }, '/api/local-libraries/:id')
+  )
+
+  app.delete(
+    '/api/local-libraries/:id',
+    wrapRoute(async (req, res) => {
+      await storage.removeLocalLibrary(String(req.params.id))
+      return res.json({ success: true })
+    }, '/api/local-libraries/:id')
   )
 
   // === Mod Files API === // New Section
