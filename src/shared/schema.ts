@@ -95,8 +95,10 @@ export type InsertModFile = Omit<IModFile, 'id'>
 export interface AddModFileResult {
   /** The catalogue entry that owns the file — the new one, or the pre-existing match. */
   file: IModFile
-  /** True when a catalogue entry with the same content hash already existed: nothing was copied or written. */
+  /** True when a catalogue entry with the same content hash already existed. */
   existing: boolean
+  /** A missing linked entry was restored using a normal managed import. */
+  restored?: boolean
 }
 
 /** What happened to an entry's file on disk when it was deleted from the catalogue. */

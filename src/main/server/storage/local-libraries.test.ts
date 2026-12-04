@@ -222,8 +222,74 @@ describe('linked libraries on real files', () => {
     ).toBe(false)
   })
 
+  it('restores a missing linked version through the regular managed importer', async () => {
+    await fs.outputFile(path.join(fixtureHome, 'restored.wad'), 'a map collection')
+    const result = await storage.addModFileToCatalog({
+      filePath: path.join(fixtureHome, 'restored.wad')
+    })
+    expect(result.existing).toBe(true)
+    expect(result.restored).toBe(true)
+    expect(result.file.id).toBe(linked.id)
+    expect(result.file.name).toBe('Renamed')
+    expect(result.file.storage).toBeUndefined()
+    const protocol = await storage.getProtocol('linked-test')
+    expect(protocol.files[0].storage).toBeUndefined()
+    expect(
+      await fs.readFile(await storage.resolveModFilePath(protocol.files[0].filePath!), 'utf8')
+    ).toBe('a map collection')
+    expect(await fs.readFile(path.join(root, 'New place.wad'), 'utf8')).toBe(
+      'a different map collection'
+    )
+  })
+
+  it('restores a missing linked file from an extracted archive without losing its metadata', async () => {
+    await fs.outputFile(path.join(root, 'Temporary.pk3'), 'archive restore content')
+    const initial = await scan(root, true, libraryId)
+    const [file] = await storage.importLibrarySelection(initial.id, ['Temporary.pk3'])
+    await storage.updateModFileInCatalog(file.id, { version: '1.2', category: 'gameplay' })
+    await fs.remove(path.join(root, 'Temporary.pk3'))
+    const tempDir = path.join(fixtureHome, 'restore-archive')
+    await fs.outputFile(path.join(tempDir, 'Temporary.pk3'), 'archive restore content')
+    const [restored] = await storage.importArchiveFiles(tempDir, [
+      {
+        tempPath: path.join(tempDir, 'Temporary.pk3'),
+        name: 'Ignore new metadata',
+        sidecarOnly: false,
+        loadOrder: {}
+      }
+    ])
+    expect(restored.id).toBe(file.id)
+    expect(restored.version).toBe('1.2')
+    expect(restored.category).toBe('gameplay')
+    expect(restored.storage).toBeUndefined()
+    expect(await fs.readFile(await storage.resolveModFilePath(restored.filePath!), 'utf8')).toBe(
+      'archive restore content'
+    )
+  })
+
+  it('keeps catalogue contents if library-root metadata cannot be read', async () => {
+    const librariesPath = path.join(fixtureHome, '.config/uac/localLibraries.json')
+    const original = await fs.readFile(librariesPath)
+    const before = await storage.getModFileCatalog()
+    await fs.writeFile(librariesPath, '{invalid json')
+    const unavailable = await storage.getModFileCatalog()
+    expect(unavailable).toHaveLength(before.length)
+    expect(
+      unavailable.filter((file) => file.storage).every((file) => file.availability === 'offline')
+    ).toBe(true)
+    await fs.writeFile(librariesPath, original)
+  })
+
   it('never deletes linked originals, even if a caller requests disk deletion or unlinks the root', async () => {
-    const result = await storage.deleteModFileFromCatalog(linked.id, true)
+    const protectedFile = (await storage.getModFileCatalog()).find(
+      (file) => file.storage?.relativePath === 'New place.wad'
+    )!
+    await storage.saveProtocol({
+      id: 'unlinked-test',
+      title: 'Unlinked',
+      files: [protectedFile]
+    } as IProtocol & { files: IModFile[] })
+    const result = await storage.deleteModFileFromCatalog(protectedFile.id, true)
     expect(result.fileOutcome).toBe('not-requested')
     expect(await fs.readFile(path.join(root, 'New place.wad'), 'utf8')).toBe(
       'a different map collection'
@@ -232,6 +298,22 @@ describe('linked libraries on real files', () => {
     expect(await storage.getLocalLibraries()).toEqual([])
     expect((await storage.getModFileCatalog()).every((f) => !f.storage)).toBe(true)
     expect(await fs.readFile(path.join(root, 'Gameplay.pk3'), 'utf8')).toBe('gameplay')
-    expect((await storage.getProtocol('linked-test')).files[0].availability).toBe('offline')
+    expect((await storage.getProtocol('unlinked-test')).files[0].availability).toBe('offline')
+  })
+  it('reuses persisted hashes after reopening and rehashes changed content', async () => {
+    const first = await import('./library-paths')
+    const source = path.join(fixtureHome, 'cache-check.pk3')
+    await fs.writeFile(source, 'original cached bytes')
+    const original = await first.hashLibraryFile(source)
+    await first.flushLibraryHashes()
+    vi.resetModules()
+    const reopened = await import('./library-paths')
+    const reads = vi.spyOn(fs, 'createReadStream')
+    expect(await reopened.hashLibraryFile(source)).toBe(original)
+    expect(reads).not.toHaveBeenCalled()
+    await fs.writeFile(source, 'different cached bytes')
+    expect(await reopened.hashLibraryFile(source)).not.toBe(original)
+    expect(reads).toHaveBeenCalledTimes(1)
+    reads.mockRestore()
   })
 })

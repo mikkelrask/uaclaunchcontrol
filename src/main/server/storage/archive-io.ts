@@ -11,6 +11,7 @@ import { getArchiveExtension } from '@shared/archive'
 import { CONFIG_DIR } from './paths'
 import { resolvePath, computeFileHash, getSettings } from './core'
 import { getModFileCatalog } from './mod-catalog'
+import { resolveLinkedFile } from './library-paths'
 import { mutateCatalog, writeCatalog } from './catalog-persistence'
 
 interface BatParseResult {
@@ -514,9 +515,19 @@ async function importArchiveFilesLocked(
       const relativePath = path.join('files', newFileName)
       const fullPath = path.join(modsDir, relativePath)
 
-      if (!catalog.some((entry) => entry.hashValue === hashValue)) {
+      const existing = catalog.find((entry) => entry.hashValue === hashValue)
+      const restore =
+        existing?.storage && (await resolveLinkedFile(existing)).availability !== 'available'
+      if (!existing || restore) {
         await fs.ensureDir(path.join(modsDir, 'files'))
         await fs.copy(resolvedTempPath, fullPath, { overwrite: true })
+        if (restore && existing) {
+          existing.filePath = relativePath
+          existing.fileName = newFileName
+          delete existing.storage
+          delete existing.availability
+          delete existing.libraryName
+        }
       }
 
       movedFilesMap.set(file.tempPath, {
@@ -555,7 +566,7 @@ async function importArchiveFilesLocked(
       const fileType = getFileType(moved.fileName)
 
       const catalogEntry: IModFile = {
-        id: existingIndex >= 0 ? catalog[existingIndex].id : nextId++,
+        id: nextId++,
         name: file.name || moved.fileName.replace(/\.[^.]+$/, ''),
         fileName: moved.fileName,
         filePath: moved.relativePath,
@@ -566,14 +577,10 @@ async function importArchiveFilesLocked(
         sidecarOnly: file.sidecarOnly || false,
         category: file.category || undefined,
         loadOrder: resolvedLoadOrder,
-        requiredBy: existingIndex >= 0 ? catalog[existingIndex].requiredBy || [] : []
+        requiredBy: []
       }
 
-      if (existingIndex >= 0) {
-        catalog[existingIndex] = catalogEntry
-      } else {
-        catalog.push(catalogEntry)
-      }
+      catalog.push(catalogEntry)
 
       importedModFiles.push(catalogEntry)
     }

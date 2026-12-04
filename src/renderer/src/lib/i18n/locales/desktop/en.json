@@ -778,5 +778,6 @@
   "libraries.unavailableCount": "{count} unavailable",
   "libraries.unlink": "Unlink library",
   "libraries.unlinkDescription": "Remove this library and its linked catalogue entries from UAC? Original files stay untouched. Protocols using these files will need them linked again.",
-  "libraries.warnings": "Some files or folders could not be scanned. Review before adding."
+  "libraries.warnings": "Some files or folders could not be scanned. Review before adding.",
+  "libraries.restored": "Restored \"{name}\" to your managed mod folder."
 }

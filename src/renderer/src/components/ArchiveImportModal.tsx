@@ -317,7 +317,11 @@ export function ArchiveImportModal({
         // Server-side getFileType() derives the same label from the extension.
         const fileType = deriveFileType(fileName.split('.').pop() ?? '')
 
-        const { file: created, existing } = await api.addToCatalog({
+        const {
+          file: created,
+          existing,
+          restored
+        } = await api.addToCatalog({
           name: importNameValue,
           filePath: archiveFilePath,
           fileType,
@@ -346,12 +350,16 @@ export function ArchiveImportModal({
         toast(
           existing
             ? {
-                title: 'SYSTEM: already_in_catalog',
-                description: t(
-                  'install.archive.isAlreadyInYourCatalogNothingWasAdded',
-                  '"{fileName}" is already in your catalog — nothing was added.',
-                  { fileName: String(created.name || created.fileName) }
-                ),
+                title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
+                description: restored
+                  ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
+                      name: String(created.name || created.fileName)
+                    })
+                  : t(
+                      'install.archive.isAlreadyInYourCatalogNothingWasAdded',
+                      '"{fileName}" is already in your catalog — nothing was added.',
+                      { fileName: String(created.name || created.fileName) }
+                    ),
                 variant: 'default'
               }
             : {

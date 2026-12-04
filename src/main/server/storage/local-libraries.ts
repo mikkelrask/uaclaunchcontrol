@@ -2,22 +2,21 @@ import fs from 'fs-extra'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import type { LibraryScan, LocalLibrary, IModFile } from '@shared/schema'
-import { CONFIG_DIR } from './paths'
 import {
   getLocalLibraries,
   updateLibraries,
   normalizeLibraryRoot,
   libraryFilePath,
-  hashLibraryFile
+  hashLibraryFile,
+  flushLibraryHashes
 } from './library-paths'
 import { getModFileCatalog, addModFileToCatalog } from './mod-catalog'
 import { mutateCatalog, writeCatalog } from './catalog-persistence'
+import { getFileType } from './archive-io'
 
 export { getLocalLibraries } from './library-paths'
 const SUPPORTED = new Set(['.wad', '.pk3', '.pk7', '.ipk3', '.deh', '.bex'])
 const ARCHIVES = new Set(['.zip', '.rar', '.7z'])
-const CACHE_FILE = path.join(CONFIG_DIR, 'libraryScanCache.json')
-type Cache = Record<string, { stamp: string; hash: string }>
 interface ScanJob {
   scan: LibraryScan
   controller: AbortController
@@ -101,17 +100,10 @@ export function cancelLibraryScan(id: string): void {
 
 async function runScan({ scan, controller }: ScanJob): Promise<void> {
   const signal = controller.signal
-  let cache: Cache = {}
   const warn = (file: string): void => {
     if (scan.warnings.length < 20) scan.warnings.push(file)
   }
   try {
-    // Corrupt cache is disposable; it never owns file identity or catalogue entries.
-    try {
-      cache = await fs.readJSON(CACHE_FILE)
-    } catch {
-      /* First scan. */
-    }
     const paths: string[] = []
     const walk = async (directory: string): Promise<void> => {
       signal.throwIfAborted()
@@ -143,7 +135,7 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
       }
     }
     await walk(scan.rootPath)
-    const catalog = await getModFileCatalog()
+    const catalog = await getModFileCatalog({ resolveLinked: false })
     const byHash = new Map(catalog.map((f) => [f.hashValue, f.id]))
     for (const full of paths) {
       signal.throwIfAborted()
@@ -151,9 +143,7 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
         const relativePath = path.relative(scan.rootPath, full)
         await libraryFilePath(scan.rootPath, relativePath)
         const stat = await fs.stat(full)
-        const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
-        const hash =
-          cache[full]?.stamp === stamp ? cache[full].hash : await hashLibraryFile(full, signal)
+        const hash = await hashLibraryFile(full, signal)
         const after = await fs.stat(full)
         if (
           after.size !== stat.size ||
@@ -163,7 +153,6 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
           warn(relativePath)
           continue
         }
-        cache[full] = { stamp, hash }
         scan.files.push({
           relativePath,
           fileName: path.basename(full),
@@ -186,10 +175,7 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
     if (!signal.aborted) scan.error = error instanceof Error ? error.message : String(error)
   } finally {
     // Cache persistence is best effort, including when a scan is cancelled.
-    await fs
-      .ensureDir(CONFIG_DIR)
-      .then(() => fs.writeJSON(CACHE_FILE, cache))
-      .catch(() => {})
+    await flushLibraryHashes().catch(() => {})
     scanRunning = false
     if (scan.status === 'scanning') scan.status = 'ready'
   }
@@ -237,7 +223,7 @@ export async function importLibrarySelection(
           await addModFileToCatalog({
             name: path.basename(file.fileName, path.extname(file.fileName)),
             fileName: file.fileName,
-            fileType: path.extname(file.fileName).slice(1).toUpperCase(),
+            fileType: getFileType(file.fileName),
             filePath: path.join(job.scan.rootPath, file.relativePath),
             hashValue: file.hashValue,
             storage: { kind: 'linked', libraryId: library.id, relativePath: file.relativePath }
@@ -268,7 +254,7 @@ export async function removeLocalLibrary(id: string): Promise<void> {
     const index = libraries.findIndex((l) => l.id === id)
     if (index < 0) throw new Error('Library no longer exists')
     await mutateCatalog(async () => {
-      const catalog = await getModFileCatalog()
+      const catalog = await getModFileCatalog({ resolveLinked: false })
       await writeCatalog(catalog.filter((file) => file.storage?.libraryId !== id))
     })
     libraries.splice(index, 1)

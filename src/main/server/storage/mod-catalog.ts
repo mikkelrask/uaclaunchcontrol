@@ -42,7 +42,7 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
 }
 
 // Get the mod file catalog
-export async function getModFileCatalog(): Promise<IModFile[]> {
+export async function getModFileCatalog(options?: { resolveLinked: boolean }): Promise<IModFile[]> {
   try {
     const filePath = path.join(CONFIG_DIR, 'modFileCatalogue.json')
     debug('Reading modFileCatalogue.json from:', filePath)
@@ -64,10 +64,8 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
     }
 
     // Migration: requires -> loadOrder
-    let migrated = false
     const migratedData = data.map((file: IModFile & { requires?: Record<string, number> }) => {
       if (file.requires !== undefined || typeof file.loadOrder === 'number') {
-        migrated = true
         const oldRequires = file.requires || {}
         const newLoadOrder: Record<string, number> = {}
 
@@ -87,7 +85,6 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
       }
       // Ensure loadOrder is a Record<string, number> if missing
       if (!file.loadOrder && file.hashValue) {
-        migrated = true
         return {
           ...file,
           loadOrder: { [file.hashValue]: 1 }
@@ -97,8 +94,11 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
     })
 
     // Persist migrations on the next catalogue mutation, never from a reader.
-    void migrated
-    const libraries = await getLocalLibraries()
+    if (options?.resolveLinked === false) return migratedData
+    const libraries = await getLocalLibraries().catch((error: unknown) => {
+      log.warn('Could not read linked libraries; keeping catalogue entries unavailable', error)
+      return []
+    })
     return await Promise.all(migratedData.map((file) => resolveLinkedFile(file, libraries)))
   } catch (error: unknown) {
     log.error('mod-catalog.ts: Error reading modFileCatalogue.json:', error)
@@ -530,16 +530,30 @@ async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileRes
         debug(
           `Duplicate file detected by hash ${hashValue}, returning existing entry ${existing.id}`
         )
-        // A rescan can repair a moved file in this library by its pinned hash.
-        if (
-          file.storage &&
-          existing.storage?.libraryId === file.storage.libraryId &&
-          (await resolveLinkedFile(existing)).availability !== 'available'
-        ) {
-          existing.storage = file.storage
+        const resolvedExisting = await resolveLinkedFile(existing)
+        if (existing.storage && resolvedExisting.availability !== 'available') {
+          if (file.storage) {
+            // Identical content can repair a moved file, even in a different root.
+            existing.storage = file.storage
+            existing.fileName = file.fileName || path.basename(file.filePath)
+          } else {
+            // The shared importer promises a managed copy. Reuse the identity and
+            // metadata while restoring the exact pinned version from this source.
+            if ((await computeFileHashOrThrow(file.filePath)) !== existing.hashValue)
+              throw new Error('The selected file does not match the required content')
+            const moved = await moveToModFolder(file.filePath, hashValue)
+            existing.filePath = moved.relativePath
+            existing.fileName = path.basename(moved.relativePath)
+            delete existing.storage
+          }
           await writeCatalog(catalog)
+          return {
+            file: await resolveLinkedFile(existing),
+            existing: true,
+            restored: !file.storage
+          }
         }
-        return { file: await resolveLinkedFile(existing), existing: true }
+        return { file: resolvedExisting, existing: true }
       }
     }
 
@@ -608,7 +622,7 @@ async function updateCatalogFile(
   updates: Partial<IModFile>
 ): Promise<IModFile> {
   try {
-    const catalog = await getModFileCatalog()
+    const catalog = await getModFileCatalog({ resolveLinked: false })
     // Compare as strings to be safe against numeric/string ID mismatches
     const index = catalog.findIndex((f) => String(f.id) === String(id))
 
@@ -633,7 +647,7 @@ async function updateCatalogFile(
 
     await writeCatalog(catalog)
     debug(`Successfully updated mod file ${id} in catalog (new name: ${updates.name})`)
-    return updatedFile
+    return resolveLinkedFile(updatedFile)
   } catch (error: unknown) {
     log.error(`Error updating mod file ${id} in catalog:`, error)
     throw new Error(
@@ -654,7 +668,7 @@ async function deleteCatalogFile(
   deleteFile?: boolean
 ): Promise<DeleteModFileResult> {
   try {
-    const catalog = await getModFileCatalog()
+    const catalog = await getModFileCatalog({ resolveLinked: false })
     const index = catalog.findIndex((f) => f.id === fileId)
     if (index === -1) {
       throw new Error(`File with ID ${fileId} not found in catalog`)
