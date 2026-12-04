@@ -650,6 +650,57 @@ app.whenReady().then(async () => {
     assert(
       catalog.filter((file) => file.storage).every((file) => file.filePath.startsWith(nextFolder))
     )
+    // A linked status must fit inside the name cell, including the offline state.
+    const offline = catalog.find((file) => file.id === selected.id)
+    Object.assign(offline, {
+      name: 'RNGDOOM',
+      version: '0.98',
+      availability: 'offline',
+      filePath: ''
+    })
+    await window.loadFile(renderer)
+    await goCatalog()
+    window.setContentSize(1024, 800)
+    await waitFor('innerWidth === 1024 && innerHeight === 800')
+    await fill(`${catalogSelector} input[placeholder="Search catalog..."]`, 'rng')
+    const statusBounds = await evaluate(`(() => {
+      const row = document.querySelector('${catalogSelector} [data-row-id="${selected.id}"]')
+      const cell = row.children[1]
+      const status = cell.querySelector('[data-linked-status]')
+      const cellRect = cell.getBoundingClientRect()
+      const statusRect = status.getBoundingClientRect()
+      return { cellRight: cellRect.right, statusRight: statusRect.right, cellLeft: cellRect.left, statusLeft: statusRect.left }
+    })()`)
+    assert(
+      statusBounds.statusRight <= statusBounds.cellRight - 4,
+      'Linked status overlaps the next column: ' + JSON.stringify(statusBounds)
+    )
+    await capture('catalogue-offline-status')
+    const indicator = `${catalogSelector} [data-row-id="${selected.id}"] [data-linked-status="offline"]`
+    // Hidden offscreen windows cannot take OS focus. Emulate an active page so
+    // Chromium dispatches the same focus events as the user's visible window.
+    window.webContents.debugger.attach('1.3')
+    await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+      enabled: true
+    })
+    await waitFor('document.hasFocus()')
+    for (
+      let attempt = 0;
+      attempt < 24 && !(await evaluate(`document.activeElement?.matches('${indicator}')`));
+      attempt++
+    )
+      await key('Tab')
+    assert(
+      await evaluate(`document.activeElement?.matches('${indicator}')`),
+      'Status indicator is not reachable by keyboard'
+    )
+
+    await waitFor(
+      `[...document.querySelectorAll('[role="tooltip"]')].some(element => element.textContent.includes('Library offline') && element.textContent.includes('Existing mods') && element.textContent.includes('Ancient Aliens.wad'))`
+    )
+    await capture('catalogue-status-tooltip')
+    await key('Escape')
+    await waitFor(`!document.querySelector('[role="tooltip"]')`)
     // External files have no destructive disk checkbox in their removal dialog.
     await click(`${catalogSelector} [data-row-id="${selected.id}"] button[title="Delete"]`)
     await waitFor(
@@ -674,6 +725,8 @@ app.whenReady().then(async () => {
           passed: true,
           scenarios: [
             'legacy numeric ID through picker',
+            'offline status fits name column',
+            'keyboard-accessible library status tooltip',
             'ZIPs unchecked by default',
             'individual and bulk ZIP linking',
             'ZIP selections survive search',

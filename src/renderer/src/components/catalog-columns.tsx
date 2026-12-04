@@ -64,11 +64,13 @@ export function getCatalogColumns(callbacks: CatalogColumnCallbacks): DataTableC
       cell: ({ row }) => {
         const file = row.original
         return (
-          <div className="flex items-center gap-2">
-            <span>{file.name || file.fileName}</span>
-            <LinkedFileBadge file={file} />
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate" title={file.name || file.fileName}>
+              {file.name || file.fileName}
+            </span>
+            <LinkedFileBadge file={file} compact />
             {file.sidecarOnly && (
-              <span className="px-1.5 py-0.5 bg-yellow-900/50 text-yellow-500 text-xs rounded">
+              <span className="shrink-0 px-1.5 py-0.5 bg-yellow-900/50 text-yellow-500 text-xs rounded">
                 {t('catalog.columns.sidecar', 'sidecar')}
               </span>
             )}
