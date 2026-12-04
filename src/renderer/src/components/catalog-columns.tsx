@@ -1,3 +1,4 @@
+import { LinkedFileBadge } from '@/components/catalog/LinkedFileBadge'
 import { getCategoryLabel } from '@/lib/i18n/catalog-labels'
 import { getTranslate } from '@/lib/i18n'
 import type { DataTableColumn } from '@/components/ui/data-table'
@@ -65,6 +66,7 @@ export function getCatalogColumns(callbacks: CatalogColumnCallbacks): DataTableC
         return (
           <div className="flex items-center gap-2">
             <span>{file.name || file.fileName}</span>
+            <LinkedFileBadge file={file} />
             {file.sidecarOnly && (
               <span className="px-1.5 py-0.5 bg-yellow-900/50 text-yellow-500 text-xs rounded">
                 {t('catalog.columns.sidecar', 'sidecar')}

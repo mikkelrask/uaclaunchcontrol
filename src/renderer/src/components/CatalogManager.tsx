@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/select'
 import { DataTable } from '@/components/ui/data-table'
 import { Button } from '@/components/ui/button'
+import { LocalLibraries } from '@/components/catalog/LocalLibraries'
 import { getCatalogColumns } from '@/components/catalog-columns'
 import type { IModFile, CatalogFileDeleteOutcome } from '@shared/schema'
 import { Loader2, Plus, Upload } from 'lucide-react'
@@ -342,6 +343,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
 
   return (
     <div className="space-y-4" data-testid="mod-file-catalog">
+      <LocalLibraries catalog={catalogFiles} onChange={onChange} />
       <div
         onClick={handleBrowseFile}
         onDragOver={handleFileDragOver}

@@ -1,5 +1,7 @@
 import {
   IModFile,
+  LocalLibrary,
+  LibraryScan,
   IProtocol,
   InsertProtocol,
   IAppSettings,
@@ -215,6 +217,64 @@ export const api = {
       body: JSON.stringify({ fileIds })
     })
     return handleApiResponse<ModFileSelectionResult>(response)
+  },
+
+  getLocalLibraries: async (): Promise<LocalLibrary[]> => {
+    return handleApiResponse<LocalLibrary[]>(await fetch(`${API_BASE}/api/local-libraries`))
+  },
+
+  startLibraryScan: async (
+    rootPath: string,
+    includeSubfolders: boolean,
+    libraryId?: string
+  ): Promise<LibraryScan> => {
+    return handleApiResponse<LibraryScan>(
+      await fetch(`${API_BASE}/api/local-libraries/scans`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rootPath, includeSubfolders, libraryId })
+      })
+    )
+  },
+
+  getLibraryScan: async (id: string): Promise<LibraryScan> => {
+    return handleApiResponse<LibraryScan>(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}`)
+    )
+  },
+
+  cancelLibraryScan: async (id: string): Promise<void> => {
+    await handleApiResponse(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      })
+    )
+  },
+
+  importLibrarySelection: async (id: string, relativePaths: string[]): Promise<IModFile[]> => {
+    return handleApiResponse<IModFile[]>(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ relativePaths })
+      })
+    )
+  },
+
+  relinkLocalLibrary: async (id: string, rootPath: string): Promise<LocalLibrary> => {
+    return handleApiResponse<LocalLibrary>(
+      await fetch(`${API_BASE}/api/local-libraries/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rootPath })
+      })
+    )
+  },
+
+  removeLocalLibrary: async (id: string): Promise<void> => {
+    await handleApiResponse(
+      await fetch(`${API_BASE}/api/local-libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    )
   },
 
   getModFileCatalog: async (): Promise<IModFile[]> => {
