@@ -386,7 +386,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete(
     '/api/local-libraries/scans/:id',
     wrapRoute(async (req, res) => {
-      storage.cancelLibraryScan(String(req.params.id))
+      await storage.cancelLibraryScan(String(req.params.id))
       return res.json({ success: true })
     }, '/api/local-libraries/scans/:id')
   )

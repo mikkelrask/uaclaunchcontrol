@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslate } from '@tolgee/react'
 import { FolderOpen, Link2, Loader2, RefreshCw, Search, Unlink } from 'lucide-react'
@@ -44,12 +44,34 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
   const [removing, setRemoving] = useState<LocalLibrary | null>(null)
   const scanId = useRef<string | null>(null)
 
-  useEffect(
-    () => () => {
-      if (scanId.current) void api.cancelLibraryScan(scanId.current).catch(() => {})
-    },
-    []
-  )
+  const latestOnChange = useRef(onChange)
+  useEffect(() => {
+    latestOnChange.current = onChange
+  }, [onChange])
+  const mounted = useRef(true)
+  const refresh = useCallback(async (): Promise<void> => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['/api/local-libraries'] }),
+      queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog'] }),
+      queryClient.invalidateQueries({ queryKey: ['/api/protocols'] })
+    ])
+    if (mounted.current) {
+      const files = await api.getModFileCatalog()
+      if (mounted.current) latestOnChange.current(files)
+    }
+  }, [queryClient])
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (scanId.current)
+        void api
+          .cancelLibraryScan(scanId.current)
+          .then(refresh)
+          .catch(() => {})
+    }
+  }, [refresh])
 
   const existing = useMemo(() => new Map(catalog.map((file) => [file.id, file])), [catalog])
   const shouldSelect = (file: LibraryScanFile): boolean =>
@@ -79,6 +101,10 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
               )
               .map((file) => file.relativePath)
           )
+          // Rescans can enrich known files even when nothing is selected to add.
+          void refresh().catch((cause) => {
+            if (mounted.current) setError(String(cause instanceof Error ? cause.message : cause))
+          })
         } else if (result.status === 'scanning') timer = setTimeout(() => void poll(), 350)
       } catch (cause) {
         if (active) {
@@ -92,16 +118,8 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
       active = false
       clearTimeout(timer)
     }
-  }, [activeScanId, scanStatus, existing])
+  }, [activeScanId, scanStatus, existing, refresh])
 
-  const refresh = async (): Promise<void> => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['/api/local-libraries'] }),
-      queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog'] }),
-      queryClient.invalidateQueries({ queryKey: ['/api/protocols'] })
-    ])
-    onChange(await api.getModFileCatalog())
-  }
   const fail = (cause: unknown): void =>
     setError(cause instanceof Error ? cause.message : String(cause))
   const close = async (): Promise<void> => {
@@ -110,7 +128,10 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
     const id = scanId.current
     scanId.current = null
     setScan(null)
-    if (id) await api.cancelLibraryScan(id).catch(() => {})
+    if (id) {
+      await api.cancelLibraryScan(id).catch(() => {})
+      await refresh().catch(fail)
+    }
   }
   const begin = async (library?: LocalLibrary): Promise<void> => {
     setError('')
@@ -127,8 +148,10 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
       )
       scanId.current = result.id
       setScan(result)
-      if (result.status === 'ready')
+      if (result.status === 'ready') {
         setSelected(result.files.filter(shouldSelect).map((file) => file.relativePath))
+        await refresh()
+      }
     } catch (cause) {
       fail(cause)
     } finally {
@@ -395,14 +418,34 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
               <p className="truncate text-xs text-app-muted shrink-0" title={scan.rootPath}>
                 {scan.rootPath}
               </p>
+              {scan.status === 'ready' && scan.registry && (
+                <p className="text-xs text-app-muted shrink-0" role="status">
+                  {scan.registry.unavailable
+                    ? t(
+                        'libraries.registryUnavailable',
+                        'Some registry lookups were unavailable. Files were kept; successful matches were applied.'
+                      )
+                    : t(
+                        'libraries.registryUpdated',
+                        'Registry matched {matched, plural, one {# file} other {# files}}; updated {updated, plural, one {# catalogue entry} other {# catalogue entries}}.',
+                        { matched: scan.registry.matched, updated: scan.registry.updated }
+                      )}
+                </p>
+              )}
               {scanning ? (
                 <div className="py-10 text-center space-y-3" role="status">
                   <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent-highlight" />
                   <p>
-                    {t('libraries.progress', 'Scanning files: {processed} / {total}', {
-                      processed: scan.processed,
-                      total: scan.total
-                    })}
+                    {scan.registry
+                      ? t(
+                          'libraries.registryProgress',
+                          'Looking up registry: {processed} / {total}',
+                          { processed: scan.registry.processed, total: scan.registry.total }
+                        )
+                      : t('libraries.progress', 'Scanning files: {processed} / {total}', {
+                          processed: scan.processed,
+                          total: scan.total
+                        })}
                   </p>
                   <p className="text-xs text-app-muted">
                     {t(

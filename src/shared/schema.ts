@@ -50,6 +50,28 @@ export interface LibraryScanFile {
   existingId?: number
 }
 
+export interface LibraryRegistryProgress {
+  total: number
+  processed: number
+  matched: number
+  updated: number
+  unavailable: boolean
+}
+
+export interface RegistryFileMetadata {
+  name?: string
+  version?: string
+  category?: string
+  url?: string
+  sidecarOnly?: boolean
+  loadOrder?: Record<string, number>
+}
+
+export interface RegistryFileProvenance {
+  values: RegistryFileMetadata
+  overrides: (keyof RegistryFileMetadata)[]
+}
+
 export interface LibraryScan {
   id: string
   rootPath: string
@@ -60,6 +82,7 @@ export interface LibraryScan {
   total: number
   files: LibraryScanFile[]
   skippedArchives: number
+  registry?: LibraryRegistryProgress
   warnings: string[]
   error?: string
 }
@@ -87,6 +110,8 @@ export interface IModFile {
   /** Derived at read time; never persisted or exported. */
   availability?: 'available' | 'missing' | 'changed' | 'offline'
   libraryName?: string
+  /** Last automatically applied values and fields explicitly edited locally. */
+  registryMetadata?: RegistryFileProvenance
 }
 
 export type InsertModFile = Omit<IModFile, 'id'>

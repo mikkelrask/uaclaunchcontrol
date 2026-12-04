@@ -57,6 +57,7 @@ export const QUERY_CACHE_CONTRACTS: Record<string, string[]> = {
   // Mod file catalog
   addToCatalog: ['/api/mod-files/catalog'],
   importLibrarySelection: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
+  startLibraryScan: ['/api/mod-files/catalog', '/api/protocols'],
   relinkLocalLibrary: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
   removeLocalLibrary: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
   updateInCatalog: ['/api/mod-files/catalog'],
@@ -70,8 +71,6 @@ export const QUERY_CACHE_CONTRACTS: Record<string, string[]> = {
 
 /** Mutations with no query-cache impact, each with a justification. */
 export const NO_CACHE_CONTRACT: Record<string, string> = {
-  startLibraryScan:
-    'Read-only scan and disposable hash cache; catalogue and roots are changed only by importLibrarySelection',
   cancelLibraryScan: 'Cancels temporary scan work; no catalogue or library changes',
   dismissFirstRun:
     'first-run flag is read ad-hoc via getFirstRun() (never a cached query); wizard local state only',

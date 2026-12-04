@@ -13,6 +13,8 @@ import {
 import { getModFileCatalog, addModFileToCatalog } from './mod-catalog'
 import { mutateCatalog, writeCatalog } from './catalog-persistence'
 import { getFileType } from './archive-io'
+import { enrichLinkedLibrary } from './library-enrichment'
+import { getSettings } from './core'
 
 export { getLocalLibraries } from './library-paths'
 const SUPPORTED = new Set(['.wad', '.pk3', '.pk7', '.ipk3', '.deh', '.bex'])
@@ -22,6 +24,7 @@ interface ScanJob {
   controller: AbortController
   createdAt: number
   committing: boolean
+  done: Promise<void>
 }
 const jobs = new Map<string, ScanJob>()
 let scanRunning = false
@@ -63,14 +66,15 @@ export async function startLibraryScan(
       skippedArchives: 0,
       warnings: []
     }
-    const job = {
+    const job: ScanJob = {
       scan,
       controller: new AbortController(),
       createdAt: Date.now(),
-      committing: false
+      committing: false,
+      done: Promise.resolve()
     }
     jobs.set(scan.id, job)
-    void runScan(job)
+    job.done = runScan(job)
     return scanSnapshot(scan)
   } catch (error) {
     scanRunning = false
@@ -90,11 +94,13 @@ export function getLibraryScan(id: string): LibraryScan {
   if (!job) throw new Error('Scan expired. Scan the folder again.')
   return scanSnapshot(job.scan)
 }
-export function cancelLibraryScan(id: string): void {
+export async function cancelLibraryScan(id: string): Promise<void> {
   const job = jobs.get(id)
   if (!job || job.committing) return
   job.controller.abort()
   if (job.scan.status !== 'scanning') job.scan.status = 'cancelled'
+  await job.done
+  job.scan.status = 'cancelled'
   job.scan.files = []
 }
 
@@ -169,6 +175,19 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
       }
     }
     signal.throwIfAborted()
+    // A rescan refreshes already-linked entries without re-adding them.
+    if (scan.libraryId && (await getSettings()).registryLookupEnabled) {
+      const linkedHashes = scan.files
+        .filter((file) =>
+          catalog.some(
+            (entry) =>
+              entry.hashValue === file.hashValue && entry.storage?.libraryId === scan.libraryId
+          )
+        )
+        .map((file) => file.hashValue)
+      scan.registry = { total: 0, processed: 0, matched: 0, updated: 0, unavailable: false }
+      await enrichLinkedLibrary(scan.libraryId, linkedHashes, signal, scan.registry)
+    }
     // Publish the completed result after flushing the scan cache.
   } catch (error) {
     scan.status = signal.aborted ? 'cancelled' : 'error'
@@ -230,8 +249,17 @@ export async function importLibrarySelection(
           })
         ).file
       )
+    const linkedGroups = new Map<string, Set<string>>()
+    for (const file of imported) {
+      if (!file.storage || !file.hashValue) continue
+      const hashes = linkedGroups.get(file.storage.libraryId) || new Set<string>()
+      hashes.add(file.hashValue)
+      linkedGroups.set(file.storage.libraryId, hashes)
+    }
+    for (const [ownerId, hashes] of linkedGroups) await enrichLinkedLibrary(ownerId, [...hashes])
+    const enriched = new Map((await getModFileCatalog()).map((file) => [file.id, file]))
     jobs.delete(scanId)
-    return imported
+    return imported.map((file) => enriched.get(file.id) || file)
   } finally {
     job.committing = false
   }

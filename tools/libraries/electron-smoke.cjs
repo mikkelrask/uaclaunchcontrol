@@ -159,6 +159,8 @@ let polls = 0
 let nextFolder = '/fixture/Existing mods'
 let failImport = false
 let holdScan = false
+let enrichOnScan = false
+let registryApplied = false
 const writes = []
 const errors = []
 const scanRequests = []
@@ -266,6 +268,7 @@ app.whenReady().then(async () => {
         const data = await request.json()
         scanRequests.push(data)
         polls = 0
+        registryApplied = false
         scan = {
           id: 'scan',
           ...data,
@@ -283,6 +286,14 @@ app.whenReady().then(async () => {
           scan.status = 'ready'
           scan.files = currentFiles()
           scan.processed = sourceFiles.length
+          if (enrichOnScan && !registryApplied) {
+            const known = catalog.find((file) => file.hashValue === 'ancient')
+            known.name = 'Registry map set'
+            known.version = '2'
+            known.category = 'mapset'
+            scan.registry = { total: 2, processed: 2, matched: 2, updated: 1, unavailable: false }
+            registryApplied = true
+          }
         }
         result = scan
       } else if (
@@ -491,6 +502,31 @@ app.whenReady().then(async () => {
     await evaluate(
       'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
     )
+    // Metadata changes from a completed rescan must refresh both catalogue data
+    // sources, even when every existing file is unchecked and no import is made.
+    sourceFiles.splice(3)
+    catalog.find((file) => file.hashValue === 'gameplay').name = 'My custom gameplay'
+    enrichOnScan = true
+    await click('[data-action="rescan-library"]')
+    await waitFor(`document.querySelector('${dialog}')?.textContent.includes('0 of 3 selected')`)
+    await waitFor(
+      `document.querySelector('${dialog}')?.textContent.includes('Registry matched 2 files; updated 1 catalogue entry.')`
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('[data-testid="import-library"]').disabled`),
+      true
+    )
+    await capture('registry-enriched-rescan')
+    await click(`${dialog} button`, 'Close')
+    await waitFor(`!document.querySelector('${dialog}')`)
+    await waitFor(
+      `document.querySelector('${catalogSelector} [data-row-id="${selected.id}"]')?.textContent.includes('Registry map set')`
+    )
+    assert(
+      await evaluate(
+        `document.querySelector('${catalogSelector}').textContent.includes('My custom gameplay')`
+      )
+    )
     nextFolder = '/fixture/Moved collection'
     await click('[data-action="relink-library"]')
     await waitFor(
@@ -523,6 +559,8 @@ app.whenReady().then(async () => {
           passed: true,
           scenarios: [
             'legacy numeric ID through picker',
+            'registry rescan without re-adding files',
+            'catalogue refresh after enrichment',
             '294-file preview',
             'search selection persistence',
             'known hash reuse',

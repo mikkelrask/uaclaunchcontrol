@@ -19,6 +19,7 @@ import {
   computeFileHashOrThrow,
   wadNamePriority
 } from './core'
+import { recordRegistryEdits } from '@shared/mod-registry-metadata'
 import { stripMd5Suffix } from '@shared/wad-names'
 import { syncDoomVersions } from './doom-versions'
 import { resizeImageIfNeeded } from './image-resize'
@@ -639,6 +640,7 @@ async function updateCatalogFile(
       ...catalog[index],
       ...updates,
       storage: catalog[index].storage,
+      registryMetadata: recordRegistryEdits(catalog[index], updates),
       ...(catalog[index].storage
         ? { filePath: catalog[index].filePath, hashValue: catalog[index].hashValue }
         : {})
