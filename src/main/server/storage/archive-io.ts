@@ -8,8 +8,8 @@ import os from 'os'
 import { open, type Entry, type ZipFile } from 'yauzl'
 import type { IModFile } from '@shared/schema'
 import { getArchiveExtension } from '@shared/archive'
-import { CONFIG_DIR } from './paths'
-import { resolvePath, computeFileHash, getSettings } from './core'
+import { resolvePath, computeFileHash } from './core'
+import { copyToModFolder, type ManagedModCopy } from './mod-file-copy'
 import { getModFileCatalog } from './mod-catalog'
 import { resolveLinkedFile } from './library-paths'
 import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
@@ -488,10 +488,9 @@ async function importArchiveFilesLocked(
 ): Promise<IModFile[]> {
   try {
     const importedModFiles: IModFile[] = []
-    const settings = await getSettings()
-    const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
     const catalog = await getModFileCatalog()
 
+    const copiedByHash = new Map<string, ManagedModCopy>()
     const movedFilesMap = new Map<
       string,
       { relativePath: string; fileName: string; hashValue: string }
@@ -509,32 +508,35 @@ async function importArchiveFilesLocked(
         throw new Error(`Failed to compute hash for file: ${originalFileName}`)
       }
 
-      const ext = path.extname(originalFileName)
-      const baseName = path.basename(originalFileName, ext)
-      const newFileName = `${baseName}-${hashValue}${ext}`
-      const relativePath = path.join('files', newFileName)
-      const fullPath = path.join(modsDir, relativePath)
-
       const existing = catalog.find((entry) => entry.hashValue === hashValue)
       const restore =
         existing?.storage && (await resolveLinkedFile(existing)).availability !== 'available'
-      if (!existing || restore) {
-        await fs.ensureDir(path.join(modsDir, 'files'))
-        await fs.copy(resolvedTempPath, fullPath, { overwrite: true })
+      let location: { relativePath: string; fileName: string; hashValue: string }
+      if (existing && !restore) {
+        location = {
+          relativePath: existing.filePath || '',
+          fileName: existing.fileName || originalFileName,
+          hashValue
+        }
+      } else {
+        const copied =
+          copiedByHash.get(hashValue) ||
+          (await copyToModFolder(resolvedTempPath, hashValue, catalog))
+        copiedByHash.set(hashValue, copied)
+        location = {
+          relativePath: copied.relativePath,
+          fileName: path.basename(copied.relativePath),
+          hashValue
+        }
         if (restore && existing) {
-          existing.filePath = relativePath
-          existing.fileName = newFileName
+          existing.filePath = location.relativePath
+          existing.fileName = location.fileName
           delete existing.storage
           delete existing.availability
           delete existing.libraryName
         }
       }
-
-      movedFilesMap.set(file.tempPath, {
-        relativePath,
-        fileName: newFileName,
-        hashValue
-      })
+      movedFilesMap.set(file.tempPath, location)
     }
 
     for (const file of filesToImport) {

@@ -42,7 +42,7 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllEnvs())
 
 describe('addModFileToCatalog', () => {
-  it('copies a new file into the mods dir under its content hash', async () => {
+  it('copies a new file into the mods dir with its original filename', async () => {
     const content = 'fresh content'
     const { file, existing } = await storage.addModFileToCatalog({
       name: 'Fresh',
@@ -53,7 +53,7 @@ describe('addModFileToCatalog', () => {
 
     expect(existing).toBe(false)
     expect(file.hashValue).toBe(md5(content))
-    expect(file.filePath).toBe(path.join('files', `Fresh-${md5(content)}.pk3`))
+    expect(file.filePath).toBe(path.join('files', 'Fresh.pk3'))
     expect(await fs.pathExists(path.join(MODS_DIR, file.filePath!))).toBe(true)
   })
 
@@ -75,8 +75,8 @@ describe('addModFileToCatalog', () => {
     expect(
       (await storage.getModFileCatalog()).filter((f) => f.hashValue === md5(content))
     ).toHaveLength(1)
-    expect(await storedFiles()).toContain(`DupOne-${md5(content)}.pk3`)
-    expect(await storedFiles()).not.toContain(`DupTwo-${md5(content)}.pk3`)
+    expect(await storedFiles()).toContain('DupOne.pk3')
+    expect(await storedFiles()).not.toContain('DupTwo.pk3')
   })
 
   it('does not stack a second hash suffix onto an already suffixed file', async () => {

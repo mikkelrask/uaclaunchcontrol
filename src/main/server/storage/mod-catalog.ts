@@ -22,6 +22,7 @@ import {
 import { recordRegistryEdits } from '@shared/mod-registry-metadata'
 import { stripMd5Suffix } from '@shared/wad-names'
 import { syncDoomVersions } from './doom-versions'
+import { copyToModFolder } from './mod-file-copy'
 import { resizeImageIfNeeded } from './image-resize'
 
 import { createLogger } from '@shared/logger'
@@ -131,42 +132,12 @@ export async function moveFile(filePath: string, newPath: string): Promise<strin
   }
 }
 
-// Special helper to move a file into the mods/files folder and return the relative path
+// Legacy export retained for callers; copying and naming live in one module.
 export async function moveToModFolder(
   sourcePath: string,
-  /** Hash of `sourcePath` when the caller already computed it — spares a second read. */
   knownHash?: string
 ): Promise<{ fullPath: string; relativePath: string; hashValue: string }> {
-  try {
-    const settings = await getSettings()
-    const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
-    const resolvedSource = resolvePath(sourcePath)
-    const originalFileName = path.basename(resolvedSource)
-    const hashValue = knownHash || (await computeFileHashOrThrow(resolvedSource))
-    const ext = path.extname(originalFileName)
-    // A file that came in through the catalogue already carries its hash in the
-    // name — strip it first, or re-importing stacks `<name>-<md5>-<md5>.ext`.
-    const baseName = stripMd5Suffix(path.basename(originalFileName, ext))
-    const newFileName = `${baseName}-${hashValue}${ext}`
-    const relativePath = path.join('files', newFileName)
-    const fullPath = path.join(modsDir, relativePath)
-
-    await fs.ensureDir(path.join(modsDir, 'files'))
-    // A file that already lives in the mods folder under this exact name is
-    // its own destination — fs.copy would remove it as the overwrite step and
-    // then fail to read it back.
-    if (path.resolve(resolvedSource) !== path.resolve(fullPath)) {
-      await fs.copy(resolvedSource, fullPath, { overwrite: true })
-    }
-
-    debug(`Moved file to mod folder: ${fullPath} (relative: ${relativePath}, hash: ${hashValue})`)
-    return { fullPath, relativePath, hashValue }
-  } catch (error: unknown) {
-    log.error('Error moving file to mod folder:', error)
-    throw new Error(
-      `Failed to move file to mod folder: ${error instanceof Error ? error.message : String(error)}`
-    )
-  }
+  return copyToModFolder(sourcePath, knownHash, await getModFileCatalog({ resolveLinked: false }))
 }
 
 export async function importWadFile(
@@ -542,7 +513,7 @@ async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileRes
             // metadata while restoring the exact pinned version from this source.
             if ((await computeFileHashOrThrow(file.filePath)) !== existing.hashValue)
               throw new Error('The selected file does not match the required content')
-            const moved = await moveToModFolder(file.filePath, hashValue)
+            const moved = await copyToModFolder(file.filePath, hashValue, catalog)
             existing.filePath = moved.relativePath
             existing.fileName = path.basename(moved.relativePath)
             delete existing.storage
@@ -569,8 +540,8 @@ async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileRes
       relativePath = file.filePath
       originalFileName = file.fileName || path.basename(relativePath)
     } else {
-      // Copy into the mods folder with a hash-based filename
-      const moved = await moveToModFolder(file.filePath, hashValue || undefined)
+      // Preserve the source filename, adding a suffix only for a content collision
+      const moved = await copyToModFolder(file.filePath, hashValue || undefined, catalog)
       relativePath = moved.relativePath
       hashValue = moved.hashValue
       originalFileName = file.filePath.split(/[\\/]/).pop() || file.filePath
