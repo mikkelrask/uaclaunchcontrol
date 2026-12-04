@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslate } from '@tolgee/react'
 import { FolderOpen, Link2, Loader2, RefreshCw, Search, Unlink } from 'lucide-react'
 import type { IModFile, LibraryScan, LibraryScanFile, LocalLibrary } from '@shared/schema'
+import { getArchiveExtension } from '@shared/archive'
 import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -74,10 +75,14 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
   }, [refresh])
 
   const existing = useMemo(() => new Map(catalog.map((file) => [file.id, file])), [catalog])
-  const shouldSelect = (file: LibraryScanFile): boolean =>
-    file.existingId === undefined ||
-    (existing.get(file.existingId)?.availability !== 'available' &&
-      !!existing.get(file.existingId)?.storage)
+  const shouldSelect = useCallback(
+    (file: LibraryScanFile): boolean =>
+      getArchiveExtension(file.fileName) !== 'zip' &&
+      (file.existingId === undefined ||
+        (existing.get(file.existingId)?.availability !== 'available' &&
+          !!existing.get(file.existingId)?.storage)),
+    [existing]
+  )
   const activeScanId = scan?.id
   const scanStatus = scan?.status
   // Poll only while the dialog owns an active scan; late replies cannot reopen it.
@@ -91,16 +96,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
         if (!active) return
         setScan(result)
         if (result.status === 'ready') {
-          setSelected(
-            result.files
-              .filter(
-                (file) =>
-                  file.existingId === undefined ||
-                  (!!existing.get(file.existingId)?.storage &&
-                    existing.get(file.existingId)?.availability !== 'available')
-              )
-              .map((file) => file.relativePath)
-          )
+          setSelected(result.files.filter(shouldSelect).map((file) => file.relativePath))
           // Rescans can enrich known files even when nothing is selected to add.
           void refresh().catch((cause) => {
             if (mounted.current) setError(String(cause instanceof Error ? cause.message : cause))
@@ -118,7 +114,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
       active = false
       clearTimeout(timer)
     }
-  }, [activeScanId, scanStatus, existing, refresh])
+  }, [activeScanId, scanStatus, shouldSelect, refresh])
 
   const fail = (cause: unknown): void =>
     setError(cause instanceof Error ? cause.message : String(cause))
@@ -178,7 +174,14 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
     setBusy(true)
     setError('')
     try {
-      await api.importLibrarySelection(scan.id, selected)
+      await api.importLibrarySelection(
+        scan.id,
+        selected,
+        scan.files.some(
+          (file) =>
+            selected.includes(file.relativePath) && getArchiveExtension(file.fileName) === 'zip'
+        )
+      )
       await refresh()
       scanId.current = null
       setOpen(false)
@@ -232,8 +235,13 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
   const visible = (scan?.files || []).filter((file) =>
     file.relativePath.toLowerCase().includes(search.trim().toLowerCase())
   )
+  const visibleMods = visible.filter((file) => getArchiveExtension(file.fileName) !== 'zip')
+  const visibleZips = visible.filter((file) => getArchiveExtension(file.fileName) === 'zip')
+  const hasZips = scan?.files.some((file) => getArchiveExtension(file.fileName) === 'zip')
   const allVisible =
-    visible.length > 0 && visible.every((file) => selected.includes(file.relativePath))
+    visibleMods.length > 0 && visibleMods.every((file) => selected.includes(file.relativePath))
+  const allZipsSelected =
+    visibleZips.length > 0 && visibleZips.every((file) => selected.includes(file.relativePath))
   const scanning = scan?.status === 'scanning'
 
   return (
@@ -367,7 +375,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
 
       <Dialog open={open} onOpenChange={(next) => !next && void close()}>
         <DialogContent
-          className="w-[calc(100%-2rem)] flex max-h-[90vh] flex-col overflow-hidden bg-app-primary border-app sm:max-w-3xl"
+          className="w-[calc(100%-2rem)] flex max-h-[90vh] transition-none flex-col overflow-hidden bg-app-primary border-app sm:max-w-3xl"
           data-testid="library-dialog"
         >
           <DialogHeader>
@@ -474,27 +482,60 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
                         total: scan.files.length
                       })}
                     </span>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <Checkbox
-                        checked={allVisible}
-                        disabled={busy || !visible.length}
-                        onCheckedChange={(checked) =>
-                          setSelected((current) =>
-                            checked === true
-                              ? [
-                                  ...new Set([
-                                    ...current,
-                                    ...visible.map((file) => file.relativePath)
-                                  ])
-                                ]
-                              : current.filter(
-                                  (p) => !visible.some((file) => file.relativePath === p)
-                                )
-                          )
-                        }
-                      />
-                      {t('libraries.selectVisible', 'Select visible')}
-                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox
+                          checked={allVisible}
+                          disabled={busy || !visibleMods.length}
+                          onCheckedChange={(checked) =>
+                            setSelected((current) =>
+                              checked === true
+                                ? [
+                                    ...new Set([
+                                      ...current,
+                                      ...visibleMods.map((file) => file.relativePath)
+                                    ])
+                                  ]
+                                : current.filter(
+                                    (p) => !visibleMods.some((file) => file.relativePath === p)
+                                  )
+                            )
+                          }
+                        />
+                        {hasZips
+                          ? t('libraries.selectNonZips', 'Select non-ZIP files')
+                          : t('libraries.selectVisible', 'Select visible')}
+                      </label>
+                      {visibleZips.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          data-testid="link-library-zips"
+                          disabled={busy}
+                          onClick={() =>
+                            setSelected((current) =>
+                              allZipsSelected
+                                ? current.filter(
+                                    (entry) =>
+                                      !visibleZips.some((file) => file.relativePath === entry)
+                                  )
+                                : [
+                                    ...new Set([
+                                      ...current,
+                                      ...visibleZips.map((file) => file.relativePath)
+                                    ])
+                                  ]
+                            )
+                          }
+                        >
+                          {allZipsSelected
+                            ? t('libraries.deselectZips', 'Deselect ZIPs')
+                            : t('libraries.linkZips', 'Link ZIPs as-is')}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   <div
                     className="min-h-0 overflow-y-auto rounded-md border border-app divide-y divide-app"
@@ -509,6 +550,11 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
                         <Checkbox
                           checked={selected.includes(file.relativePath)}
                           disabled={busy}
+                          aria-label={
+                            getArchiveExtension(file.fileName) === 'zip'
+                              ? t('libraries.linkZip', 'Link {name} as-is', { name: file.fileName })
+                              : undefined
+                          }
                           onCheckedChange={(checked) =>
                             setSelected((current) =>
                               checked === true
@@ -518,8 +564,15 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
                           }
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm" title={file.fileName}>
-                            {file.fileName}
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-sm" title={file.fileName}>
+                              {file.fileName}
+                            </span>
+                            {getArchiveExtension(file.fileName) === 'zip' && (
+                              <span className="shrink-0 rounded bg-app-secondary px-1.5 py-0.5 text-xs text-app-muted">
+                                {t('libraries.zipAsIs', 'ZIP · as-is')}
+                              </span>
+                            )}
                           </span>
                           <span
                             className="block truncate text-xs text-app-muted"
@@ -549,6 +602,14 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
                       </p>
                     )}
                   </div>
+                  {hasZips && (
+                    <p className="text-xs text-app-muted shrink-0">
+                      {t(
+                        'libraries.zipHint',
+                        'ZIPs are linked as-is. Use the regular file importer for archives that need unpacking.'
+                      )}
+                    </p>
+                  )}
                   {scan.skippedArchives > 0 && (
                     <p className="text-xs text-app-muted shrink-0">
                       {t(

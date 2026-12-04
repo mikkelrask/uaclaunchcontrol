@@ -395,11 +395,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     '/api/local-libraries/scans/:id/import',
     wrapRoute(async (req, res) => {
       const request = z
-        .object({ relativePaths: z.array(z.string().min(1)).min(1) })
+        .object({
+          relativePaths: z.array(z.string().min(1)).min(1),
+          linkZipsAsIs: z.boolean().optional().default(false)
+        })
         .safeParse(req.body)
       if (!request.success) return res.status(400).json({ message: 'Select files from the scan' })
       return res.json(
-        await storage.importLibrarySelection(String(req.params.id), request.data.relativePaths)
+        await storage.importLibrarySelection(
+          String(req.params.id),
+          request.data.relativePaths,
+          request.data.linkZipsAsIs
+        )
       )
     }, '/api/local-libraries/scans/:id/import')
   )

@@ -251,12 +251,16 @@ export const api = {
     )
   },
 
-  importLibrarySelection: async (id: string, relativePaths: string[]): Promise<IModFile[]> => {
+  importLibrarySelection: async (
+    id: string,
+    relativePaths: string[],
+    linkZipsAsIs = false
+  ): Promise<IModFile[]> => {
     return handleApiResponse<IModFile[]>(
       await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ relativePaths })
+        body: JSON.stringify({ relativePaths, linkZipsAsIs })
       })
     )
   },

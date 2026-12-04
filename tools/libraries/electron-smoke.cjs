@@ -305,6 +305,8 @@ app.whenReady().then(async () => {
       } else if (url.pathname === '/api/local-libraries/scans/scan/import') {
         const data = await request.json()
         writes.push({ path: url.pathname, data })
+        if (data.relativePaths.some((file) => /\.zip$/i.test(file)))
+          assert.equal(data.linkZipsAsIs, true, 'ZIPs require an explicit as-is choice')
         if (failImport) {
           failImport = false
           status = 409
@@ -488,12 +490,14 @@ app.whenReady().then(async () => {
     )
     window.setContentSize(900, 760)
     window.webContents.setZoomFactor(1.25)
+    await waitFor('innerWidth === 720 && innerHeight === 608')
     await waitFor(
       `document.querySelector('${dialog}').getBoundingClientRect().height <= innerHeight * 0.9 + 1`,
       'Dialog settles after native resize and zoom'
     )
     await checkDialogBounds()
     await capture('library-preview-compact-125')
+    await checkDialogBounds()
     await key('Escape')
     await waitFor(`!document.querySelector('${dialog}')`)
     window.setContentSize(1280, 900)
@@ -527,6 +531,117 @@ app.whenReady().then(async () => {
         `document.querySelector('${catalogSelector}').textContent.includes('My custom gameplay')`
       )
     )
+    // ZIPs are discoverable but remain opt-in for both individual and bulk linking.
+    enrichOnScan = false
+    sourceFiles.push(
+      {
+        fileName: 'Loadable.ZIP',
+        relativePath: 'ZIP mods/Loadable.ZIP',
+        hashValue: 'zip-one',
+        size: 45000000
+      },
+      {
+        fileName: 'Packaged.zip',
+        relativePath: 'Packages/Packaged.zip',
+        hashValue: 'zip-two',
+        size: 160000000
+      }
+    )
+    await click('[data-action="rescan-library"]')
+    await waitFor(`document.querySelector('${dialog}')?.textContent.includes('0 of 5 selected')`)
+    const firstZip = '[data-library-file="ZIP mods/Loadable.ZIP"] [role="checkbox"]'
+    const secondZip = '[data-library-file="Packages/Packaged.zip"] [role="checkbox"]'
+    assert.equal(
+      await evaluate(`document.querySelector('${firstZip}').getAttribute('data-state')`),
+      'unchecked'
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${secondZip}').getAttribute('data-state')`),
+      'unchecked'
+    )
+    // The ordinary bulk selector never silently selects ZIPs.
+    await click(`${dialog} label [role="checkbox"]`)
+    await waitFor(`document.querySelector('${dialog}').textContent.includes('3 of 5 selected')`)
+    assert.equal(
+      await evaluate(`document.querySelector('${firstZip}').getAttribute('data-state')`),
+      'unchecked'
+    )
+    await click(`${dialog} label [role="checkbox"]`)
+    await waitFor(`document.querySelector('${dialog}').textContent.includes('0 of 5 selected')`)
+    await fill(`${dialog} input[placeholder="Search file paths…"]`, 'Loadable.ZIP')
+    await click('[data-testid="link-library-zips"]')
+    await fill(`${dialog} input[placeholder="Search file paths…"]`, '')
+    assert.equal(
+      await evaluate(`document.querySelector('${firstZip}').getAttribute('data-state')`),
+      'checked'
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${secondZip}').getAttribute('data-state')`),
+      'unchecked'
+    )
+    await click('[data-testid="link-library-zips"]')
+    await waitFor(`document.querySelector('${dialog}').textContent.includes('2 of 5 selected')`)
+    await click('[data-testid="link-library-zips"]')
+    await waitFor(`document.querySelector('${dialog}').textContent.includes('0 of 5 selected')`)
+    await click(firstZip)
+    await checkDialogBounds()
+    await capture('library-zip-selection')
+    window.setContentSize(900, 760)
+    window.webContents.setZoomFactor(1.25)
+    await waitFor('innerWidth === 720 && innerHeight === 608')
+    await waitFor(
+      `document.querySelector('${dialog}').getBoundingClientRect().height <= innerHeight * 0.9 + 1`
+    )
+    await checkDialogBounds()
+    await capture('library-zip-selection-compact')
+
+    await checkDialogBounds()
+    window.setContentSize(1280, 900)
+    window.webContents.setZoomFactor(1)
+    await waitFor('innerWidth === 1280 && innerHeight === 900')
+    await evaluate(
+      'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
+    )
+    await click('[data-testid="import-library"]')
+    await waitFor(
+      `!document.querySelector('${dialog}') && document.querySelector('[data-library-id="library"]')?.textContent.includes('3 files')`
+    )
+    const zipWrite = writes
+      .filter((write) => write.path === '/api/local-libraries/scans/scan/import')
+      .at(-1)
+    assert.deepEqual(zipWrite.data.relativePaths, ['ZIP mods/Loadable.ZIP'])
+    assert.equal(zipWrite.data.linkZipsAsIs, true)
+    await click('[data-action="rescan-library"]')
+    await waitFor(`document.querySelector('${dialog}')?.textContent.includes('0 of 5 selected')`)
+    await click('[data-testid="link-library-zips"]')
+    await click('[data-testid="import-library"]')
+    await waitFor(
+      `!document.querySelector('${dialog}') && document.querySelector('[data-library-id="library"]')?.textContent.includes('4 files')`
+    )
+    assert.equal(catalog.filter((file) => file.fileType === 'ZIP').length, 2)
+    assert(
+      catalog
+        .filter((file) => file.fileType === 'ZIP')
+        .every((file) => file.storage && file.filePath.endsWith(file.storage.relativePath))
+    )
+    const linkedZip = catalog.find((file) => file.hashValue === 'zip-one')
+    await click('[role="tab"]', 'Configuration')
+    await click('button', 'Add files')
+    await waitFor(`!!document.querySelector('[data-testid="mod-file-picker"]')`)
+    await click(
+      `[data-testid="mod-file-picker"] [data-mod-file-id="${linkedZip.id}"] [role="checkbox"]`
+    )
+    await click('[data-testid="mod-file-picker"] button', 'Add selected (1)')
+    await waitFor(
+      `!document.querySelector('[data-testid="mod-file-picker"]') && document.querySelector('[data-testid="protocol-file-list"]')?.textContent.includes('Loadable')`
+    )
+    assert(
+      await evaluate(
+        `document.querySelector('[data-testid="protocol-file-list"]').textContent.includes('ZIP')`
+      )
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${catalogSelector}')`)
     nextFolder = '/fixture/Moved collection'
     await click('[data-action="relink-library"]')
     await waitFor(
@@ -559,6 +674,12 @@ app.whenReady().then(async () => {
           passed: true,
           scenarios: [
             'legacy numeric ID through picker',
+            'ZIPs unchecked by default',
+            'individual and bulk ZIP linking',
+            'ZIP selections survive search',
+            'compact ZIP controls at 125% zoom',
+            'linked ZIP through protocol picker',
+            'explicit ZIP as-is payload',
             'registry rescan without re-adding files',
             'catalogue refresh after enrichment',
             '294-file preview',

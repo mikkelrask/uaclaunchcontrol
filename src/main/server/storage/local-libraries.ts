@@ -1,6 +1,7 @@
 import fs from 'fs-extra'
 import path from 'path'
 import { randomUUID } from 'crypto'
+import { getArchiveExtension } from '@shared/archive'
 import type { LibraryScan, LocalLibrary, IModFile } from '@shared/schema'
 import {
   getLocalLibraries,
@@ -17,8 +18,8 @@ import { enrichLinkedLibrary } from './library-enrichment'
 import { getSettings } from './core'
 
 export { getLocalLibraries } from './library-paths'
-const SUPPORTED = new Set(['.wad', '.pk3', '.pk7', '.ipk3', '.deh', '.bex'])
-const ARCHIVES = new Set(['.zip', '.rar', '.7z'])
+const SUPPORTED = new Set(['.wad', '.pk3', '.pk7', '.ipk3', '.deh', '.bex', '.zip'])
+const ARCHIVES = new Set(['.rar', '.7z'])
 interface ScanJob {
   scan: LibraryScan
   controller: AbortController
@@ -202,7 +203,8 @@ async function runScan({ scan, controller }: ScanJob): Promise<void> {
 
 export async function importLibrarySelection(
   scanId: string,
-  relativePaths: string[]
+  relativePaths: string[],
+  linkZipsAsIs = false
 ): Promise<IModFile[]> {
   const job = jobs.get(scanId)
   if (!job || job.scan.status !== 'ready' || job.committing) throw new Error('Scan is not ready')
@@ -210,6 +212,9 @@ export async function importLibrarySelection(
   const candidates = job.scan.files.filter((file) => selected.has(file.relativePath))
   if (candidates.length === 0 || candidates.length !== selected.size)
     throw new Error('Select files from this scan')
+  if (!linkZipsAsIs && candidates.some((file) => getArchiveExtension(file.fileName) === 'zip')) {
+    throw new Error('Confirm that selected ZIP files should be linked as-is')
+  }
   job.committing = true
   try {
     // Validate the complete selection before registering anything.

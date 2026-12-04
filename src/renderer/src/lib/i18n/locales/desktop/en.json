@@ -782,5 +782,11 @@
   "libraries.restored": "Restored \"{name}\" to your managed mod folder.",
   "libraries.registryUnavailable": "Some registry lookups were unavailable. Files were kept; successful matches were applied.",
   "libraries.registryUpdated": "Registry matched {matched, plural, one {# file} other {# files}}; updated {updated, plural, one {# catalogue entry} other {# catalogue entries}}.",
-  "libraries.registryProgress": "Looking up registry: {processed} / {total}"
+  "libraries.registryProgress": "Looking up registry: {processed} / {total}",
+  "libraries.selectNonZips": "Select non-ZIP files",
+  "libraries.deselectZips": "Deselect ZIPs",
+  "libraries.linkZips": "Link ZIPs as-is",
+  "libraries.linkZip": "Link {name} as-is",
+  "libraries.zipAsIs": "ZIP · as-is",
+  "libraries.zipHint": "ZIPs are linked as-is. Use the regular file importer for archives that need unpacking."
 }

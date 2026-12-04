@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import fs from 'fs-extra'
 import os from 'os'
 import path from 'path'
+import crypto from 'crypto'
 import type { IModFile, LibraryScan } from '@shared/schema'
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
@@ -103,6 +104,31 @@ describe('linked library registry enrichment', () => {
     expect(
       await fs.readdir(path.join(fixtureHome, '.config/uac/mods/files')).catch(() => [])
     ).toEqual([])
+  })
+  it('enriches an explicitly linked ZIP by the original archive hash', async () => {
+    const bytes = await fs.readFile(path.join(__dirname, '__fixtures__/library-package.zip'))
+    const expectedHash = crypto.createHash('md5').update(bytes).digest('hex')
+    await fs.writeFile(path.join(root, 'Package.zip'), bytes)
+    fetchMock.mockImplementation(async (url) => response('1', String(url).split('/').pop()))
+    const result = await scan()
+    const [file] = await storage.importLibrarySelection(result.id, ['Package.zip'], true)
+    expect(file).toMatchObject({
+      fileType: 'ZIP',
+      hashValue: expectedHash,
+      version: '1',
+      name: 'Known family (Weapons)'
+    })
+    expect(String(fetchMock.mock.calls[0][0]).endsWith(`/mod/${expectedHash}`)).toBe(true)
+    expect(await fs.readFile(path.join(root, 'Package.zip'))).toEqual(bytes)
+    expect(await fs.pathExists(path.join(root, 'mods'))).toBe(false)
+    await storage.updateModFileInCatalog(file.id, { name: 'My ZIP mod' })
+    fetchMock.mockImplementation(async (url) => response('2', String(url).split('/').pop()))
+    await scan()
+    expect(await current(file.id)).toMatchObject({
+      name: 'My ZIP mod',
+      version: '2',
+      fileType: 'ZIP'
+    })
   })
   it('enriches already linked files on rescan without requiring re-addition', async () => {
     await storage.saveSettings({ registryLookupEnabled: false })

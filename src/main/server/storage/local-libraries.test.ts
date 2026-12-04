@@ -35,6 +35,7 @@ beforeAll(async () => {
   await fs.outputFile(path.join(root, 'Gameplay.pk3'), 'gameplay')
   await fs.outputFile(path.join(root, 'Unpack me.zip'), 'archive handled by regular importer')
   await fs.outputFile(path.join(root, 'readme.txt'), 'not a mod')
+  await fs.outputFile(path.join(root, 'Unpack me.rar'), 'archive handled by regular importer')
 })
 afterAll(async () => {
   storage.stopWadWatcher()
@@ -43,7 +44,7 @@ afterAll(async () => {
 })
 
 describe('linked libraries on real files', () => {
-  it('scans supported files recursively, skips archives and symlink escapes', async () => {
+  it('discovers ZIPs while skipping other archives and symlink escapes', async () => {
     await fs.outputFile(path.join(fixtureHome, 'outside.pk3'), 'external')
     // Windows runners may not have symlink permission.
     if (process.platform !== 'win32') {
@@ -53,11 +54,15 @@ describe('linked libraries on real files', () => {
     const result = await scan()
     expect(result.files.map((file) => file.fileName).sort()).toEqual([
       'Ancient.wad',
-      'Gameplay.pk3'
+      'Gameplay.pk3',
+      'Unpack me.zip'
     ])
     expect(result.skippedArchives).toBe(1)
-    expect(result.processed).toBe(2)
-    expect((await scan(root, false)).files.map((f) => f.fileName)).toEqual(['Gameplay.pk3'])
+    expect(result.processed).toBe(3)
+    expect((await scan(root, false)).files.map((f) => f.fileName)).toEqual([
+      'Gameplay.pk3',
+      'Unpack me.zip'
+    ])
   })
 
   it('adds selected files without a copy and persists a root-relative reference', async () => {
@@ -81,7 +86,9 @@ describe('linked libraries on real files', () => {
     expect(result.files.find((f) => f.fileName === 'Ancient.wad')?.existingId).toBe(linked.id)
     await storage.importLibrarySelection(
       result.id,
-      result.files.map((f) => f.relativePath)
+      result.files
+        .filter((f) => !f.fileName.toLowerCase().endsWith('.zip'))
+        .map((f) => f.relativePath)
     )
     await fs.outputFile(path.join(fixtureHome, 'one.pk3'), 'one')
     await fs.outputFile(path.join(fixtureHome, 'two.pk3'), 'two')
@@ -300,6 +307,66 @@ describe('linked libraries on real files', () => {
     expect(await fs.readFile(path.join(root, 'Gameplay.pk3'), 'utf8')).toBe('gameplay')
     expect((await storage.getProtocol('unlinked-test')).files[0].availability).toBe('offline')
   })
+  it('requires an explicit as-is choice before registering ZIPs, including mixed selections', async () => {
+    const folder = path.join(fixtureHome, 'ZIP library')
+    const zipPath = path.join(folder, 'Package.ZIP')
+    await fs.ensureDir(folder)
+    await fs.copy(path.join(__dirname, '__fixtures__/library-package.zip'), zipPath)
+    await fs.writeFile(path.join(folder, 'plain.wad'), 'plain fixture content')
+    const result = await scan(folder)
+    expect(result.files.map((file) => file.fileName)).toEqual(['Package.ZIP', 'plain.wad'])
+    const before = await fs.readFile(
+      path.join(fixtureHome, '.config/uac/modFileCatalogue.json'),
+      'utf8'
+    )
+    const librariesBefore = await storage.getLocalLibraries()
+    await expect(
+      storage.importLibrarySelection(
+        result.id,
+        result.files.map((file) => file.relativePath)
+      )
+    ).rejects.toThrow('linked as-is')
+    expect(
+      await fs.readFile(path.join(fixtureHome, '.config/uac/modFileCatalogue.json'), 'utf8')
+    ).toBe(before)
+    expect(await storage.getLocalLibraries()).toEqual(librariesBefore)
+  })
+
+  it('links ZIPs as-is, keeps their bytes and names, and launches the original archive path', async () => {
+    const folder = path.join(fixtureHome, 'ZIP library')
+    const zipPath = path.join(folder, 'Package.ZIP')
+    const original = await fs.readFile(zipPath)
+    const filesDir = path.join(fixtureHome, '.config/uac/mods/files')
+    const managedBefore = await fs.readdir(filesDir)
+    const result = await scan(folder)
+    const [file] = await storage.importLibrarySelection(result.id, ['Package.ZIP'], true)
+    expect(file).toMatchObject({
+      fileType: 'ZIP',
+      fileName: 'Package.ZIP',
+      filePath: zipPath,
+      availability: 'available',
+      storage: { kind: 'linked', relativePath: 'Package.ZIP' }
+    })
+    expect(await fs.readFile(zipPath)).toEqual(original)
+    expect(await fs.readdir(folder)).toEqual(['Package.ZIP', 'plain.wad'])
+    expect(await fs.readdir(filesDir)).toEqual(managedBefore)
+    expect(await fs.pathExists(path.join(folder, 'mods'))).toBe(false)
+    await storage.saveProtocol({ id: 'zip-test', title: 'ZIP', files: [file] } as IProtocol & {
+      files: IModFile[]
+    })
+    expect((await storage.getProtocol('zip-test')).files[0].filePath).toBe(zipPath)
+    const { gameService } = await import('../services/gameService')
+    const { fileService } = await import('../services/fileService')
+    const launch = vi.spyOn(fileService, 'launchGame').mockResolvedValue(true)
+    expect((await gameService.testLaunch({}, [file])).success).toBe(true)
+    expect(launch.mock.calls[0][1]).toContain(zipPath)
+    launch.mockRestore()
+    expect((await storage.deleteModFileFromCatalog(file.id, true)).fileOutcome).toBe(
+      'not-requested'
+    )
+    expect(await fs.readFile(zipPath)).toEqual(original)
+  })
+
   it('reuses persisted hashes after reopening and rehashes changed content', async () => {
     const first = await import('./library-paths')
     const source = path.join(fixtureHome, 'cache-check.pk3')
