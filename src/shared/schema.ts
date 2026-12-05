@@ -28,6 +28,65 @@ export interface IProtocol {
 
 export type InsertProtocol = Omit<IProtocol, 'id'>
 
+export interface LocalLibrary {
+  id: string
+  name: string
+  rootPath: string
+  includeSubfolders: boolean
+}
+
+export interface LinkedModStorage {
+  kind: 'linked'
+  libraryId: string
+  relativePath: string
+}
+
+export interface LibraryScanFile {
+  relativePath: string
+  fileName: string
+  hashValue: string
+  size: number
+  mtimeMs: number
+  existingId?: number
+}
+
+export interface LibraryRegistryProgress {
+  total: number
+  processed: number
+  matched: number
+  updated: number
+  unavailable: boolean
+}
+
+export interface RegistryFileMetadata {
+  name?: string
+  version?: string
+  category?: string
+  url?: string
+  sidecarOnly?: boolean
+  loadOrder?: Record<string, number>
+}
+
+export interface RegistryFileProvenance {
+  values: RegistryFileMetadata
+  overrides: (keyof RegistryFileMetadata)[]
+}
+
+export interface LibraryScan {
+  id: string
+  rootPath: string
+  includeSubfolders: boolean
+  libraryId?: string
+  status: 'scanning' | 'ready' | 'cancelled' | 'error'
+  processed: number
+  total: number
+  files: LibraryScanFile[]
+  skippedArchives: number
+  registry?: LibraryRegistryProgress
+  warnings: string[]
+  error?: string
+}
+
 export interface IModFile {
   id: number
   name?: string
@@ -46,6 +105,13 @@ export interface IModFile {
   category?: string
   /** Config template from catalog — used to seed protocol-specific copies. */
   configTemplate?: ModConfigTemplate
+  /** Absent for managed files. Library roots are installation-local. */
+  storage?: LinkedModStorage
+  /** Derived at read time; never persisted or exported. */
+  availability?: 'available' | 'missing' | 'changed' | 'offline'
+  libraryName?: string
+  /** Last automatically applied values and fields explicitly edited locally. */
+  registryMetadata?: RegistryFileProvenance
 }
 
 export type InsertModFile = Omit<IModFile, 'id'>
@@ -54,8 +120,10 @@ export type InsertModFile = Omit<IModFile, 'id'>
 export interface AddModFileResult {
   /** The catalogue entry that owns the file — the new one, or the pre-existing match. */
   file: IModFile
-  /** True when a catalogue entry with the same content hash already existed: nothing was copied or written. */
+  /** True when a catalogue entry with the same content hash already existed. */
   existing: boolean
+  /** A missing linked entry was restored using a normal managed import. */
+  restored?: boolean
 }
 
 /** What happened to an entry's file on disk when it was deleted from the catalogue. */

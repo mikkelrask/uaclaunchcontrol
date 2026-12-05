@@ -227,7 +227,6 @@ export function useCatalogEdit({
                         ? JSON.stringify(processedLoadOrder)
                         : undefined
                     },
-                    settings.registryUuid,
                     REGISTRY_API_URL
                   )
                   debug('[Registry] Submitted updated file to pending:', hashValue)

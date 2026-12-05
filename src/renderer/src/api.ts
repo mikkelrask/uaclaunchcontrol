@@ -1,5 +1,7 @@
 import {
   IModFile,
+  LocalLibrary,
+  LibraryScan,
   IProtocol,
   InsertProtocol,
   IAppSettings,
@@ -217,6 +219,68 @@ export const api = {
     return handleApiResponse<ModFileSelectionResult>(response)
   },
 
+  getLocalLibraries: async (): Promise<LocalLibrary[]> => {
+    return handleApiResponse<LocalLibrary[]>(await fetch(`${API_BASE}/api/local-libraries`))
+  },
+
+  startLibraryScan: async (
+    rootPath: string,
+    includeSubfolders: boolean,
+    libraryId?: string
+  ): Promise<LibraryScan> => {
+    return handleApiResponse<LibraryScan>(
+      await fetch(`${API_BASE}/api/local-libraries/scans`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rootPath, includeSubfolders, libraryId })
+      })
+    )
+  },
+
+  getLibraryScan: async (id: string): Promise<LibraryScan> => {
+    return handleApiResponse<LibraryScan>(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}`)
+    )
+  },
+
+  cancelLibraryScan: async (id: string): Promise<void> => {
+    await handleApiResponse(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      })
+    )
+  },
+
+  importLibrarySelection: async (
+    id: string,
+    relativePaths: string[],
+    linkZipsAsIs = false
+  ): Promise<IModFile[]> => {
+    return handleApiResponse<IModFile[]>(
+      await fetch(`${API_BASE}/api/local-libraries/scans/${encodeURIComponent(id)}/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ relativePaths, linkZipsAsIs })
+      })
+    )
+  },
+
+  relinkLocalLibrary: async (id: string, rootPath: string): Promise<LocalLibrary> => {
+    return handleApiResponse<LocalLibrary>(
+      await fetch(`${API_BASE}/api/local-libraries/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rootPath })
+      })
+    )
+  },
+
+  removeLocalLibrary: async (id: string): Promise<void> => {
+    await handleApiResponse(
+      await fetch(`${API_BASE}/api/local-libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    )
+  },
+
   getModFileCatalog: async (): Promise<IModFile[]> => {
     const response = await fetch(`${API_BASE}/api/mod-files/catalog`)
     return handleApiResponse<IModFile[]>(response)
@@ -280,15 +344,18 @@ export const api = {
       is_sidecar?: number
       load_order?: string
     },
-    uuid: string,
     apiUrl: string
   ): Promise<void> => {
     try {
+      // Both regular and archive imports submit here. Read saved consent at
+      // send time: a UUID remains stored after the user opts out.
+      const settings = await api.getSettings()
+      if (!settings.registryLookupEnabled || !settings.registryUuid) return
       await fetch(`${apiUrl}/mod/pending`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-UAC-UUID': uuid
+          'X-UAC-UUID': settings.registryUuid
         },
         body: JSON.stringify(data)
       })

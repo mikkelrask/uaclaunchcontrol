@@ -19,11 +19,20 @@ import {
   computeFileHashOrThrow,
   wadNamePriority
 } from './core'
+import { recordRegistryEdits } from '@shared/mod-registry-metadata'
 import { stripMd5Suffix } from '@shared/wad-names'
 import { syncDoomVersions } from './doom-versions'
+import { copyToModFolder } from './mod-file-copy'
 import { resizeImageIfNeeded } from './image-resize'
 
 import { createLogger } from '@shared/logger'
+import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
+import {
+  getLocalLibraries,
+  libraryFilePath,
+  hashLibraryFile,
+  resolveLinkedFile
+} from './library-paths'
 
 const log = createLogger('storage/mod-catalog')
 const IMAGE_MIME_TYPES: Record<string, string> = {
@@ -35,7 +44,7 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
 }
 
 // Get the mod file catalog
-export async function getModFileCatalog(): Promise<IModFile[]> {
+export async function getModFileCatalog(options?: { resolveLinked: boolean }): Promise<IModFile[]> {
   try {
     const filePath = path.join(CONFIG_DIR, 'modFileCatalogue.json')
     debug('Reading modFileCatalogue.json from:', filePath)
@@ -57,10 +66,8 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
     }
 
     // Migration: requires -> loadOrder
-    let migrated = false
     const migratedData = data.map((file: IModFile & { requires?: Record<string, number> }) => {
       if (file.requires !== undefined || typeof file.loadOrder === 'number') {
-        migrated = true
         const oldRequires = file.requires || {}
         const newLoadOrder: Record<string, number> = {}
 
@@ -80,7 +87,6 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
       }
       // Ensure loadOrder is a Record<string, number> if missing
       if (!file.loadOrder && file.hashValue) {
-        migrated = true
         return {
           ...file,
           loadOrder: { [file.hashValue]: 1 }
@@ -89,12 +95,13 @@ export async function getModFileCatalog(): Promise<IModFile[]> {
       return file as IModFile
     })
 
-    if (migrated) {
-      await fs.writeJSON(filePath, migratedData, { spaces: 2 })
-      debug('mod-catalog.ts: Migrated modFileCatalogue.json requires to loadOrder')
-    }
-
-    return migratedData
+    // Persist migrations on the next catalogue mutation, never from a reader.
+    if (options?.resolveLinked === false) return migratedData
+    const libraries = await getLocalLibraries().catch((error: unknown) => {
+      log.warn('Could not read linked libraries; keeping catalogue entries unavailable', error)
+      return []
+    })
+    return await Promise.all(migratedData.map((file) => resolveLinkedFile(file, libraries)))
   } catch (error: unknown) {
     log.error('mod-catalog.ts: Error reading modFileCatalogue.json:', error)
     return []
@@ -125,42 +132,12 @@ export async function moveFile(filePath: string, newPath: string): Promise<strin
   }
 }
 
-// Special helper to move a file into the mods/files folder and return the relative path
+// Legacy export retained for callers; copying and naming live in one module.
 export async function moveToModFolder(
   sourcePath: string,
-  /** Hash of `sourcePath` when the caller already computed it — spares a second read. */
   knownHash?: string
 ): Promise<{ fullPath: string; relativePath: string; hashValue: string }> {
-  try {
-    const settings = await getSettings()
-    const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
-    const resolvedSource = resolvePath(sourcePath)
-    const originalFileName = path.basename(resolvedSource)
-    const hashValue = knownHash || (await computeFileHashOrThrow(resolvedSource))
-    const ext = path.extname(originalFileName)
-    // A file that came in through the catalogue already carries its hash in the
-    // name — strip it first, or re-importing stacks `<name>-<md5>-<md5>.ext`.
-    const baseName = stripMd5Suffix(path.basename(originalFileName, ext))
-    const newFileName = `${baseName}-${hashValue}${ext}`
-    const relativePath = path.join('files', newFileName)
-    const fullPath = path.join(modsDir, relativePath)
-
-    await fs.ensureDir(path.join(modsDir, 'files'))
-    // A file that already lives in the mods folder under this exact name is
-    // its own destination — fs.copy would remove it as the overwrite step and
-    // then fail to read it back.
-    if (path.resolve(resolvedSource) !== path.resolve(fullPath)) {
-      await fs.copy(resolvedSource, fullPath, { overwrite: true })
-    }
-
-    debug(`Moved file to mod folder: ${fullPath} (relative: ${relativePath}, hash: ${hashValue})`)
-    return { fullPath, relativePath, hashValue }
-  } catch (error: unknown) {
-    log.error('Error moving file to mod folder:', error)
-    throw new Error(
-      `Failed to move file to mod folder: ${error instanceof Error ? error.message : String(error)}`
-    )
-  }
+  return copyToModFolder(sourcePath, knownHash, await getModFileCatalog({ resolveLinked: false }))
 }
 
 export async function importWadFile(
@@ -467,9 +444,11 @@ export async function writeConfigFileContent(key: string, content: string): Prom
   }
 }
 
-export async function addModFileToCatalog(
-  file: Omit<IModFile, 'id'>
-): Promise<AddModFileResult> {
+export function addModFileToCatalog(file: Omit<IModFile, 'id'>): Promise<AddModFileResult> {
+  return mutateCatalog(() => addCatalogFile(file))
+}
+
+async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileResult> {
   try {
     debug('addModFileToCatalog called with:', file)
     initStorage() // Ensure directories and files exist
@@ -477,6 +456,18 @@ export async function addModFileToCatalog(
     if (!file.filePath) {
       throw new Error('Invalid file: filePath is required')
     }
+
+    if (file.storage) {
+      const library = (await getLocalLibraries()).find((l) => l.id === file.storage!.libraryId)
+      if (!library) throw new Error('Library no longer exists')
+      const source = await libraryFilePath(library.rootPath, file.storage.relativePath)
+      const hash = await hashLibraryFile(source)
+      if (file.hashValue && file.hashValue !== hash)
+        throw new Error('File changed since scanning. Rescan the library.')
+      file = { ...file, filePath: source, hashValue: hash }
+    }
+
+    if (!file.filePath) throw new Error('Invalid source path')
 
     // Read existing catalog
     debug(`Reading catalog from ${MOD_FILE_CATALOG}`)
@@ -490,8 +481,7 @@ export async function addModFileToCatalog(
 
     // A file already sitting in the mods folder is addressed by its relative
     // path; anything else is a source outside it that still has to be copied in.
-    const alreadyStored =
-      file.filePath.startsWith('files/') || file.filePath.startsWith('files\\')
+    const alreadyStored = file.filePath.startsWith('files/') || file.filePath.startsWith('files\\')
 
     // Hash BEFORE copying. A file whose content is already catalogued must not
     // be copied in a second time under a second name.
@@ -509,28 +499,56 @@ export async function addModFileToCatalog(
     if (hashValue) {
       const existing = catalog.find((entry) => entry.hashValue === hashValue)
       if (existing) {
-        debug(`Duplicate file detected by hash ${hashValue}, returning existing entry ${existing.id}`)
-        return { file: existing, existing: true }
+        debug(
+          `Duplicate file detected by hash ${hashValue}, returning existing entry ${existing.id}`
+        )
+        const resolvedExisting = await resolveLinkedFile(existing)
+        if (existing.storage && resolvedExisting.availability !== 'available') {
+          if (file.storage) {
+            // Identical content can repair a moved file, even in a different root.
+            existing.storage = file.storage
+            existing.fileName = file.fileName || path.basename(file.filePath)
+          } else {
+            // The shared importer promises a managed copy. Reuse the identity and
+            // metadata while restoring the exact pinned version from this source.
+            if ((await computeFileHashOrThrow(file.filePath)) !== existing.hashValue)
+              throw new Error('The selected file does not match the required content')
+            const moved = await copyToModFolder(file.filePath, hashValue, catalog)
+            existing.filePath = moved.relativePath
+            existing.fileName = path.basename(moved.relativePath)
+            delete existing.storage
+          }
+          await writeCatalog(catalog)
+          return {
+            file: await resolveLinkedFile(existing),
+            existing: true,
+            restored: !file.storage
+          }
+        }
+        return { file: resolvedExisting, existing: true }
       }
     }
 
     let relativePath: string
     let originalFileName: string
 
-    if (alreadyStored) {
+    if (file.storage) {
+      relativePath = ''
+      originalFileName = path.basename(file.filePath)
+    } else if (alreadyStored) {
       // File already moved, use as-is
       relativePath = file.filePath
       originalFileName = file.fileName || path.basename(relativePath)
     } else {
-      // Copy into the mods folder with a hash-based filename
-      const moved = await moveToModFolder(file.filePath, hashValue || undefined)
+      // Preserve the source filename, adding a suffix only for a content collision
+      const moved = await copyToModFolder(file.filePath, hashValue || undefined, catalog)
       relativePath = moved.relativePath
       hashValue = moved.hashValue
       originalFileName = file.filePath.split(/[\\/]/).pop() || file.filePath
     }
 
     // Set fileName to the new filename in the mod folder
-    const fileName = path.basename(relativePath)
+    const fileName = file.storage ? originalFileName : path.basename(relativePath)
     // Always set name (pretty name), default to original file name if missing
     const name = file.name && file.name.trim() ? file.name : originalFileName
     // Create new catalog entry with an ID
@@ -538,7 +556,7 @@ export async function addModFileToCatalog(
       ...file,
       name,
       fileName,
-      id: Date.now(),
+      id: allocateModFileId(catalog),
       hashValue,
       filePath: relativePath, // Use the relative path in mods folder
       loadOrder: file.loadOrder ?? {},
@@ -552,9 +570,9 @@ export async function addModFileToCatalog(
     catalog.push(createdFile)
     // Save updated catalog
     debug(`Writing updated catalog with ${catalog.length} entries to ${MOD_FILE_CATALOG}`)
-    await fs.writeJSON(MOD_FILE_CATALOG, catalog, { spaces: 2 })
+    await writeCatalog(catalog)
     debug(`Catalog file saved successfully`)
-    return { file: createdFile, existing: false }
+    return { file: await resolveLinkedFile(createdFile), existing: false }
   } catch (error: unknown) {
     log.error('Error adding mod file to catalog:', error)
     throw new Error(
@@ -564,12 +582,19 @@ export async function addModFileToCatalog(
 }
 
 // Update a mod file in the catalog
-export async function updateModFileInCatalog(
+export function updateModFileInCatalog(
+  id: number | string,
+  updates: Partial<IModFile>
+): Promise<IModFile> {
+  return mutateCatalog(() => updateCatalogFile(id, updates))
+}
+
+async function updateCatalogFile(
   id: number | string,
   updates: Partial<IModFile>
 ): Promise<IModFile> {
   try {
-    const catalog = await getModFileCatalog()
+    const catalog = await getModFileCatalog({ resolveLinked: false })
     // Compare as strings to be safe against numeric/string ID mismatches
     const index = catalog.findIndex((f) => String(f.id) === String(id))
 
@@ -581,12 +606,21 @@ export async function updateModFileInCatalog(
       throw new Error(`Mod file with ID ${id} not found in catalog`)
     }
 
-    const updatedFile = { ...catalog[index], ...updates }
+    // Metadata edits cannot change storage ownership or the pinned content.
+    const updatedFile = {
+      ...catalog[index],
+      ...updates,
+      storage: catalog[index].storage,
+      registryMetadata: recordRegistryEdits(catalog[index], updates),
+      ...(catalog[index].storage
+        ? { filePath: catalog[index].filePath, hashValue: catalog[index].hashValue }
+        : {})
+    }
     catalog[index] = updatedFile
 
-    await fs.writeJSON(MOD_FILE_CATALOG, catalog, { spaces: 2 })
+    await writeCatalog(catalog)
     debug(`Successfully updated mod file ${id} in catalog (new name: ${updates.name})`)
-    return updatedFile
+    return resolveLinkedFile(updatedFile)
   } catch (error: unknown) {
     log.error(`Error updating mod file ${id} in catalog:`, error)
     throw new Error(
@@ -595,12 +629,19 @@ export async function updateModFileInCatalog(
   }
 }
 
-export async function deleteModFileFromCatalog(
+export function deleteModFileFromCatalog(
+  fileId: number,
+  deleteFile?: boolean
+): Promise<DeleteModFileResult> {
+  return mutateCatalog(() => deleteCatalogFile(fileId, deleteFile))
+}
+
+async function deleteCatalogFile(
   fileId: number,
   deleteFile?: boolean
 ): Promise<DeleteModFileResult> {
   try {
-    const catalog = await getModFileCatalog()
+    const catalog = await getModFileCatalog({ resolveLinked: false })
     const index = catalog.findIndex((f) => f.id === fileId)
     if (index === -1) {
       throw new Error(`File with ID ${fileId} not found in catalog`)
@@ -610,7 +651,7 @@ export async function deleteModFileFromCatalog(
     let fileOutcome: CatalogFileDeleteOutcome = 'not-requested'
     let filePath: string | undefined
 
-    if (deleteFile) {
+    if (deleteFile && !file.storage) {
       if (!file.filePath) {
         fileOutcome = 'already-absent'
       } else {
@@ -638,7 +679,7 @@ export async function deleteModFileFromCatalog(
     }
 
     catalog.splice(index, 1)
-    await fs.writeJSON(MOD_FILE_CATALOG, catalog, { spaces: 2 })
+    await writeCatalog(catalog)
     return { fileOutcome, filePath }
   } catch (error: unknown) {
     log.error('Error deleting file from catalog:', error)

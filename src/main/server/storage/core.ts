@@ -313,19 +313,26 @@ export async function computeFileHashOrThrow(filePath: string): Promise<string> 
 /**
  * Resolve a mod file path to an absolute path on disk. `~` expands to the home
  * directory and absolute paths pass through; relative paths — the
- * `files/<name>-<md5>.pk3` form the catalogue stores — resolve against the
+ * `files/<name>.pk3` form the catalogue stores — resolve against the
  * configured mods directory, never the process working directory.
  */
-export async function resolveModFilePath(filePath: string): Promise<string> {
+export async function resolveModFilePath(
+  filePath: string,
+  modsDirectory?: string
+): Promise<string> {
   const resolvedPath = resolvePath(filePath)
 
   if (path.isAbsolute(filePath) || filePath.startsWith('~')) {
     return resolvedPath
   }
 
-  const settings = await getSettings()
-  const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
-  return path.join(modsDir, resolvedPath)
+  const modsDir =
+    modsDirectory ||
+    resolvePath((await getSettings()).modsDirectory || path.join(CONFIG_DIR, 'mods'))
+  return path.join(
+    modsDir,
+    /[/\\]/.test(resolvedPath) ? resolvedPath : path.join('files', resolvedPath)
+  )
 }
 
 function hashFileStream(resolvedPath: string): Promise<string> {

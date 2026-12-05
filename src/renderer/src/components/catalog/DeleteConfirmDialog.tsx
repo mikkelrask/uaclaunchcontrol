@@ -42,15 +42,24 @@ export function DeleteConfirmDialog({
             />
           </DialogDescription>
         </DialogHeader>
-        <label className="flex items-center gap-2 text-sm cursor-pointer py-2">
-          <Checkbox
-            checked={deleteFromDisk}
-            onCheckedChange={(checked) => onDeleteFromDiskChange(checked === true)}
-          />
-          <span>
-            {t('catalog.delete.alsoDeleteTheFileFromDisk', 'Also delete the file from disk')}
-          </span>
-        </label>
+        {target?.storage ? (
+          <p className="text-sm text-app-muted">
+            {t(
+              'libraries.deleteLeavesOriginal',
+              'This file is linked from your library. Removing it from UAC leaves the original file untouched.'
+            )}
+          </p>
+        ) : (
+          <label className="flex items-center gap-2 text-sm cursor-pointer py-2">
+            <Checkbox
+              checked={deleteFromDisk}
+              onCheckedChange={(checked) => onDeleteFromDiskChange(checked === true)}
+            />
+            <span>
+              {t('catalog.delete.alsoDeleteTheFileFromDisk', 'Also delete the file from disk')}
+            </span>
+          </label>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onCancel}>
             {t('catalog.delete.cancel', 'Cancel')}

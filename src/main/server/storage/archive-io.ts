@@ -8,9 +8,11 @@ import os from 'os'
 import { open, type Entry, type ZipFile } from 'yauzl'
 import type { IModFile } from '@shared/schema'
 import { getArchiveExtension } from '@shared/archive'
-import { CONFIG_DIR, MOD_FILE_CATALOG } from './paths'
-import { resolvePath, computeFileHash, getSettings } from './core'
+import { resolvePath, computeFileHash } from './core'
+import { copyToModFolder, type ManagedModCopy } from './mod-file-copy'
 import { getModFileCatalog } from './mod-catalog'
+import { resolveLinkedFile } from './library-paths'
+import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
 
 interface BatParseResult {
   sourcePortFamily?: string
@@ -473,16 +475,22 @@ export interface IArchiveImportFile {
   loadOrder: Record<string, number>
 }
 
-export async function importArchiveFiles(
+export function importArchiveFiles(
+  tempDir: string,
+  filesToImport: IArchiveImportFile[]
+): Promise<IModFile[]> {
+  return mutateCatalog(() => importArchiveFilesLocked(tempDir, filesToImport))
+}
+
+async function importArchiveFilesLocked(
   tempDir: string,
   filesToImport: IArchiveImportFile[]
 ): Promise<IModFile[]> {
   try {
     const importedModFiles: IModFile[] = []
-    const settings = await getSettings()
-    const modsDir = resolvePath(settings.modsDirectory || path.join(CONFIG_DIR, 'mods'))
     const catalog = await getModFileCatalog()
 
+    const copiedByHash = new Map<string, ManagedModCopy>()
     const movedFilesMap = new Map<
       string,
       { relativePath: string; fileName: string; hashValue: string }
@@ -500,27 +508,45 @@ export async function importArchiveFiles(
         throw new Error(`Failed to compute hash for file: ${originalFileName}`)
       }
 
-      const ext = path.extname(originalFileName)
-      const baseName = path.basename(originalFileName, ext)
-      const newFileName = `${baseName}-${hashValue}${ext}`
-      const relativePath = path.join('files', newFileName)
-      const fullPath = path.join(modsDir, relativePath)
-
-      await fs.ensureDir(path.join(modsDir, 'files'))
-      await fs.copy(resolvedTempPath, fullPath, { overwrite: true })
-
-      movedFilesMap.set(file.tempPath, {
-        relativePath,
-        fileName: newFileName,
-        hashValue
-      })
+      const existing = catalog.find((entry) => entry.hashValue === hashValue)
+      const restore =
+        existing?.storage && (await resolveLinkedFile(existing)).availability !== 'available'
+      let location: { relativePath: string; fileName: string; hashValue: string }
+      if (existing && !restore) {
+        location = {
+          relativePath: existing.filePath || '',
+          fileName: existing.fileName || originalFileName,
+          hashValue
+        }
+      } else {
+        const copied =
+          copiedByHash.get(hashValue) ||
+          (await copyToModFolder(resolvedTempPath, hashValue, catalog))
+        copiedByHash.set(hashValue, copied)
+        location = {
+          relativePath: copied.relativePath,
+          fileName: path.basename(copied.relativePath),
+          hashValue
+        }
+        if (restore && existing) {
+          existing.filePath = location.relativePath
+          existing.fileName = location.fileName
+          delete existing.storage
+          delete existing.availability
+          delete existing.libraryName
+        }
+      }
+      movedFilesMap.set(file.tempPath, location)
     }
 
-    let nextId = Date.now()
     for (const file of filesToImport) {
       const moved = movedFilesMap.get(file.tempPath)!
 
       const existingIndex = catalog.findIndex((entry) => entry.hashValue === moved.hashValue)
+      if (existingIndex >= 0) {
+        importedModFiles.push(catalog[existingIndex])
+        continue
+      }
 
       const resolvedLoadOrder: Record<string, number> = {}
       if (file.loadOrder) {
@@ -541,7 +567,7 @@ export async function importArchiveFiles(
       const fileType = getFileType(moved.fileName)
 
       const catalogEntry: IModFile = {
-        id: existingIndex >= 0 ? catalog[existingIndex].id : nextId++,
+        id: allocateModFileId(catalog),
         name: file.name || moved.fileName.replace(/\.[^.]+$/, ''),
         fileName: moved.fileName,
         filePath: moved.relativePath,
@@ -552,19 +578,15 @@ export async function importArchiveFiles(
         sidecarOnly: file.sidecarOnly || false,
         category: file.category || undefined,
         loadOrder: resolvedLoadOrder,
-        requiredBy: existingIndex >= 0 ? catalog[existingIndex].requiredBy || [] : []
+        requiredBy: []
       }
 
-      if (existingIndex >= 0) {
-        catalog[existingIndex] = catalogEntry
-      } else {
-        catalog.push(catalogEntry)
-      }
+      catalog.push(catalogEntry)
 
       importedModFiles.push(catalogEntry)
     }
 
-    await fs.writeJSON(MOD_FILE_CATALOG, catalog, { spaces: 2 })
+    await writeCatalog(catalog)
 
     await fs.remove(tempDir)
 

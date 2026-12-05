@@ -1,3 +1,4 @@
+import { LinkedFileBadge } from '@/components/catalog/LinkedFileBadge'
 import { useEffect, useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslate } from '@tolgee/react'
@@ -305,6 +306,7 @@ export function ModFilePicker({
                       </span>
                     )}
                   </span>
+                  <LinkedFileBadge file={file} />
                   {file.sidecarOnly && (
                     <span className="text-xs text-app-muted">
                       {t('catalog.fields.sidecarMod', 'Sidecar mod')}

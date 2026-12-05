@@ -157,7 +157,7 @@ export function useCatalogAdd({
       const hashValue = await api.computeHash(addForm.filePath)
 
       const duplicate = catalogFiles.find((f) => f.hashValue === hashValue)
-      if (duplicate) {
+      if (duplicate && (!duplicate.storage || duplicate.availability === 'available')) {
         toast({
           title: 'SYSTEM: already_in_catalog',
           description: t(
@@ -189,7 +189,11 @@ export function useCatalogAdd({
 
       // The server copies the source into the mods dir, and answers with the
       // entry that owns this hash — the new one, or one added concurrently.
-      const { file: savedFile, existing } = await api.addToCatalog({
+      const {
+        file: savedFile,
+        existing,
+        restored
+      } = await api.addToCatalog({
         name: prettyName,
         filePath: addForm.filePath,
         fileType,
@@ -210,12 +214,16 @@ export function useCatalogAdd({
 
       if (existing) {
         toast({
-          title: 'SYSTEM: already_in_catalog',
-          description: t(
-            'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
-            '"{fileName}" is already in your catalog — nothing was added.',
-            { fileName: String(savedFile.name || savedFile.fileName) }
-          ),
+          title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
+          description: restored
+            ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
+                name: String(savedFile.name || savedFile.fileName)
+              })
+            : t(
+                'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
+                '"{fileName}" is already in your catalog — nothing was added.',
+                { fileName: String(savedFile.name || savedFile.fileName) }
+              ),
           variant: 'default'
         })
         await completeImport(savedFile)
@@ -235,28 +243,18 @@ export function useCatalogAdd({
         }
 
         if (shouldSubmit && addForm.url) {
-          void (async () => {
-            try {
-              const settings = await api.getSettings()
-              if (settings?.registryUuid) {
-                await api.submitToPending(
-                  {
-                    hash: hashValue,
-                    suggested_name: prettyName,
-                    url: addForm.url,
-                    version: addForm.version || undefined,
-                    category: addForm.category || undefined,
-                    is_sidecar: addForm.sidecarOnly ? 1 : 0,
-                    load_order: processedLoadOrder ? JSON.stringify(processedLoadOrder) : undefined
-                  },
-                  settings.registryUuid,
-                  REGISTRY_API_URL
-                )
-              }
-            } catch {
-              // Silently ignore
-            }
-          })()
+          void api.submitToPending(
+            {
+              hash: hashValue,
+              suggested_name: prettyName,
+              url: addForm.url,
+              version: addForm.version || undefined,
+              category: addForm.category || undefined,
+              is_sidecar: addForm.sidecarOnly ? 1 : 0,
+              load_order: processedLoadOrder ? JSON.stringify(processedLoadOrder) : undefined
+            },
+            REGISTRY_API_URL
+          )
         }
       }
 

@@ -56,6 +56,10 @@ export const QUERY_CACHE_CONTRACTS: Record<string, string[]> = {
 
   // Mod file catalog
   addToCatalog: ['/api/mod-files/catalog'],
+  importLibrarySelection: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
+  startLibraryScan: ['/api/mod-files/catalog', '/api/protocols'],
+  relinkLocalLibrary: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
+  removeLocalLibrary: ['/api/local-libraries', '/api/mod-files/catalog', '/api/protocols'],
   updateInCatalog: ['/api/mod-files/catalog'],
   deleteFromCatalog: ['/api/mod-files/catalog'],
 
@@ -67,20 +71,18 @@ export const QUERY_CACHE_CONTRACTS: Record<string, string[]> = {
 
 /** Mutations with no query-cache impact, each with a justification. */
 export const NO_CACHE_CONTRACT: Record<string, string> = {
+  cancelLibraryScan: 'Cancels temporary scan work; no catalogue or library changes',
   dismissFirstRun:
     'first-run flag is read ad-hoc via getFirstRun() (never a cached query); wizard local state only',
-  reenableFirstRun:
-    'same as dismissFirstRun — flag read ad-hoc, no cached query',
+  reenableFirstRun: 'same as dismissFirstRun — flag read ad-hoc, no cached query',
   downloadPortRelease:
     'port lands in caller local settings state (onPortDownloaded); persisted + invalidated by the Settings dialog save / onboarding flush',
   downloadIdgamesFile:
     'downloads to a temp dir; the catalog is only touched by the subsequent importIdgamesSingleFile (which has a contract)',
   importScreenshot:
     'writes a screenshot file during modpack import; protocol data is refreshed by the create/import flow',
-  uploadScreenshot:
-    'writes a file; consumed as form state, no cached query depends on it',
-  downloadImage:
-    'writes a file; consumed as form state (protocol screenshotPath)',
+  uploadScreenshot: 'writes a file; consumed as form state, no cached query depends on it',
+  downloadImage: 'writes a file; consumed as form state (protocol screenshotPath)',
   uploadConfigFile:
     'writes a config file; the catalog entry referencing it is saved via addToCatalog/updateInCatalog (contracted)',
   createBlankConfig:
@@ -96,8 +98,7 @@ export const NO_CACHE_CONTRACT: Record<string, string> = {
   archiveScan: 'read-only scan of an archive; no persistent state',
   computeHash: 'pure computation; no persistent state',
   testLaunch: 'server-side dry-run launch; no persistent state',
-  submitToPending:
-    'submits to the external registry, deliberately silent; no local cached query'
+  submitToPending: 'submits to the external registry, deliberately silent; no local cached query'
 }
 
 /**

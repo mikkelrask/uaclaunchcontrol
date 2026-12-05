@@ -407,17 +407,10 @@ export const InstallPage: React.FC = () => {
   const onSubmit = async (data: z.infer<typeof formSchema>): Promise<void> => {
     const { t } = getTranslate('desktop')
 
-    const fileData: IModFile[] = files.map((file) => {
-      // Strip directory from filePath and saveDirectory for shareability
-      const pathValue = file.filePath || ''
-      const fileNameOnly = pathValue.split(/[\\/]/).pop() || pathValue
-
-      return {
-        ...file,
-        filePath: fileNameOnly, // Store only the filename
-        hashValue: file.hashValue || ''
-      }
-    })
+    const fileData: IModFile[] = files.map((file) => ({
+      ...file,
+      hashValue: file.hashValue || ''
+    }))
 
     const finalSaveDir = data.saveDirectory || settings?.savegamesPath || ''
     // Strip parent directory from saveDirectory if it starts with the default path

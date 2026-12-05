@@ -33,6 +33,25 @@ const patch: IModFile = {
 }
 const catalog = [base, addon, patch]
 
+it('replaces stale linked storage when a missing protocol file is restored as managed', () => {
+  const missing: IModFile = {
+    id: 1,
+    hashValue: 'same',
+    filePath: '',
+    storage: { kind: 'linked', libraryId: 'offline', relativePath: 'old.wad' },
+    availability: 'offline',
+    libraryName: 'Old root'
+  }
+  const [restored] = hydrateMissingProtocolFiles(
+    [missing],
+    [{ id: 1, hashValue: 'same', filePath: 'files/restored.wad' }]
+  )
+  expect(restored.filePath).toBe('files/restored.wad')
+  expect(restored.storage).toBeUndefined()
+  expect(restored.availability).toBeUndefined()
+  expect(restored.libraryName).toBeUndefined()
+})
+
 describe('mod file selection', () => {
   it('hydrates a missing import in place without dropping config or download metadata', () => {
     const missing = { id: 99, hashValue: base.hashValue, name: 'Protocol label', filePath: '' }

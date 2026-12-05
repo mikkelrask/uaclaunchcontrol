@@ -2,7 +2,9 @@ import { z } from 'zod'
 import type { IModFile } from './schema'
 
 export const modFileSelectionSchema = z.object({
-  fileIds: z.array(z.number().int().positive()).min(1)
+  // Zod's .int() also rejects numbers above MAX_SAFE_INTEGER. Older catalogue
+  // IDs exist in that range and must round-trip unchanged as opaque identities.
+  fileIds: z.array(z.number().positive().refine(Number.isInteger)).min(1)
 })
 
 export interface ModFileSelectionResult {
@@ -44,6 +46,9 @@ export function hydrateMissingProtocolFiles(files: IModFile[], catalog: IModFile
       ...file,
       id: match.id,
       filePath: match.filePath,
+      storage: match.storage,
+      availability: match.availability,
+      libraryName: match.libraryName,
       name: file.name || match.name,
       url: file.url || match.url,
       version: file.version || match.version,
