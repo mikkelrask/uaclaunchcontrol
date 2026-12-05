@@ -243,28 +243,18 @@ export function useCatalogAdd({
         }
 
         if (shouldSubmit && addForm.url) {
-          void (async () => {
-            try {
-              const settings = await api.getSettings()
-              if (settings?.registryUuid) {
-                await api.submitToPending(
-                  {
-                    hash: hashValue,
-                    suggested_name: prettyName,
-                    url: addForm.url,
-                    version: addForm.version || undefined,
-                    category: addForm.category || undefined,
-                    is_sidecar: addForm.sidecarOnly ? 1 : 0,
-                    load_order: processedLoadOrder ? JSON.stringify(processedLoadOrder) : undefined
-                  },
-                  settings.registryUuid,
-                  REGISTRY_API_URL
-                )
-              }
-            } catch {
-              // Silently ignore
-            }
-          })()
+          void api.submitToPending(
+            {
+              hash: hashValue,
+              suggested_name: prettyName,
+              url: addForm.url,
+              version: addForm.version || undefined,
+              category: addForm.category || undefined,
+              is_sidecar: addForm.sidecarOnly ? 1 : 0,
+              load_order: processedLoadOrder ? JSON.stringify(processedLoadOrder) : undefined
+            },
+            REGISTRY_API_URL
+          )
         }
       }
 

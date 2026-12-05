@@ -146,28 +146,18 @@ export function ArchiveImportModal({
     }
     if (!shouldSubmit) return
 
-    api
-      .getSettings()
-      .then((settings) => {
-        if (settings?.registryUuid) {
-          api.submitToPending(
-            {
-              hash,
-              suggested_name: name,
-              url,
-              version: version || undefined,
-              category: category || undefined,
-              is_sidecar: sidecarOnly ? 1 : 0,
-              load_order: loadOrder ? JSON.stringify(loadOrder) : undefined
-            },
-            settings.registryUuid,
-            REGISTRY_API_URL
-          )
-        }
-      })
-      .catch(() => {
-        // fire-and-forget
-      })
+    void api.submitToPending(
+      {
+        hash,
+        suggested_name: name,
+        url,
+        version: version || undefined,
+        category: category || undefined,
+        is_sidecar: sidecarOnly ? 1 : 0,
+        load_order: loadOrder ? JSON.stringify(loadOrder) : undefined
+      },
+      REGISTRY_API_URL
+    )
   }
 
   // ── Init fileMeta from scan result ──

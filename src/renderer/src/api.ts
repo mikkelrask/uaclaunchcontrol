@@ -344,15 +344,18 @@ export const api = {
       is_sidecar?: number
       load_order?: string
     },
-    uuid: string,
     apiUrl: string
   ): Promise<void> => {
     try {
+      // Both regular and archive imports submit here. Read saved consent at
+      // send time: a UUID remains stored after the user opts out.
+      const settings = await api.getSettings()
+      if (!settings.registryLookupEnabled || !settings.registryUuid) return
       await fetch(`${apiUrl}/mod/pending`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-UAC-UUID': uuid
+          'X-UAC-UUID': settings.registryUuid
         },
         body: JSON.stringify(data)
       })
