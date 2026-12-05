@@ -5,7 +5,9 @@ import path from 'path'
 import type { IModFile, IProtocol, LibraryScan } from '@shared/schema'
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
-const fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-libraries-'))
+// macOS exposes its temporary directory through /var -> /private/var.
+// Keep fixture paths canonical, like the linked-library paths under test.
+const fixtureHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'uac-libraries-')))
 const root = path.join(fixtureHome, 'Existing mods')
 let storage: typeof import('../storage')
 let linked: IModFile

@@ -6,7 +6,9 @@ import crypto from 'crypto'
 import type { IModFile, LibraryScan } from '@shared/schema'
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
-const fixtureHome = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-library-registry-'))
+// macOS exposes its temporary directory through /var -> /private/var.
+// Keep fixture paths canonical, like the linked-library paths under test.
+const fixtureHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'uac-library-registry-')))
 const root = path.join(fixtureHome, 'library')
 const catalogPath = path.join(fixtureHome, '.config/uac/modFileCatalogue.json')
 let storage: typeof import('../storage')
