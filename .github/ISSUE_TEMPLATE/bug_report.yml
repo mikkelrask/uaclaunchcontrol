@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a crash, broken workflow or accessibility barrier.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. For security vulnerabilities, use
+        [the private reporting route](https://github.com/mikkelrask/uaclaunchcontrol/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Include the commit if you're running a development build.
+      placeholder: Version number or commit
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system
+      description: Include the version and, on Linux, your distribution and desktop environment.
+      placeholder: Windows 11, macOS version, or Linux distribution and desktop
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Explain how to trigger the problem. If it only happens sometimes, say so.
+      placeholder: |
+        1. Open...
+        2. Choose...
+        3. The app...
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Relevant setup
+      description: |
+        For launch problems, include the source port and version, base game and mod load order.
+        For accessibility problems, include any assistive technology and its version.
+        Link to original mod downloads where helpful. Don't upload commercial IWADs.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs, screenshots or other details
+      description: Remove credentials and personal information, including private paths, before posting.

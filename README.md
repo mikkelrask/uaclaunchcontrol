@@ -43,7 +43,9 @@ Free software. Free as in freedom, FreeDoom and free beer.
 
 ## Development
 
-Building from source or want to contribute? The [developer guide](https://uac-soft.online/developers/) and [DeepWiki](https://deepwiki.com/mikkelrask/uaclaunchcontrol) have the details. Pull requests and issues are welcome.
+Building from source or want to contribute? Start with [Contributing](CONTRIBUTING.md). The [developer guide](https://uac-soft.online/developers/) and [DeepWiki](https://deepwiki.com/mikkelrask/uaclaunchcontrol) cover the implementation. Pull requests and issues are welcome.
+
+See the [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md) and [accessibility statement](ACCESSIBILITY.md) for community expectations and reporting routes.
 
 ## Acknowledgments
 

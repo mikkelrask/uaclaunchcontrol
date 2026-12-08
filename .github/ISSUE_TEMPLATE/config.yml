@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Guides and troubleshooting
+    url: https://uac-soft.online/
+    about: Installation help, launcher guides and troubleshooting.
+  - name: Report a security vulnerability privately
+    url: https://github.com/mikkelrask/uaclaunchcontrol/blob/main/SECURITY.md
+    about: Contact the maintainer privately before sharing vulnerability details in an issue.

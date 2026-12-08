@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement to UAC Launch Control.
+body:
+  - type: markdown
+    attributes:
+      value: Please search existing issues first. If someone has suggested this already, add your use case there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would help?
+      description: Explain the behaviour you'd like. A concrete example or sketch is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Describe anything you've tried and why it doesn't quite fit.
