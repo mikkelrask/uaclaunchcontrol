@@ -138,7 +138,7 @@ export function useCatalogAdd({
     setAddForm(EMPTY_ADD_FORM)
   }
 
-  const handleAddFile = async (): Promise<void> => {
+  const handleAddFile = async (trashOriginal = false): Promise<void> => {
     const { t } = getTranslate('desktop')
 
     if (!addForm.filePath.trim() || isAddingFile) return
@@ -173,7 +173,10 @@ export function useCatalogAdd({
               variant: 'default'
             },
             [duplicate],
-            offerProtocol
+            offerProtocol,
+            trashOriginal
+              ? { outcome: 'kept', reason: duplicate.storage ? 'protected' : 'not-copied' }
+              : undefined
           )
         )
         if (onImported || offerProtocol) {
@@ -201,25 +204,29 @@ export function useCatalogAdd({
       const {
         file: savedFile,
         existing,
-        restored
-      } = await api.addToCatalog({
-        name: prettyName,
-        filePath: addForm.filePath,
-        fileType,
-        fileName,
-        version: addForm.version,
-        url: addForm.url,
-        hashValue,
-        loadOrder: processedLoadOrder,
-        sidecarOnly: addForm.sidecarOnly,
-        category: addForm.category || undefined,
-        configTemplate: addForm.configTemplate
-          ? {
-              configFile: addForm.configTemplate.configFile,
-              md5Hash: addForm.configTemplate.md5Hash
-            }
-          : undefined
-      })
+        restored,
+        sourceCleanup
+      } = await api.addToCatalog(
+        {
+          name: prettyName,
+          filePath: addForm.filePath,
+          fileType,
+          fileName,
+          version: addForm.version,
+          url: addForm.url,
+          hashValue,
+          loadOrder: processedLoadOrder,
+          sidecarOnly: addForm.sidecarOnly,
+          category: addForm.category || undefined,
+          configTemplate: addForm.configTemplate
+            ? {
+                configFile: addForm.configTemplate.configFile,
+                md5Hash: addForm.configTemplate.md5Hash
+              }
+            : undefined
+        },
+        trashOriginal
+      )
 
       if (existing) {
         toast(
@@ -238,7 +245,8 @@ export function useCatalogAdd({
               variant: 'default'
             },
             [savedFile],
-            offerProtocol
+            offerProtocol,
+            sourceCleanup
           )
         )
         await completeImport(savedFile)
@@ -312,7 +320,8 @@ export function useCatalogAdd({
             )
           },
           [savedFile],
-          offerProtocol
+          offerProtocol,
+          sourceCleanup
         )
       )
 

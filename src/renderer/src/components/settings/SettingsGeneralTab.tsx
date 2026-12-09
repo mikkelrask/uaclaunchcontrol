@@ -224,6 +224,32 @@ export function SettingsGeneralTab({
         </div>
       </section>
 
+      <section className="settings-group" aria-labelledby={`${id}-imports`}>
+        <h3 id={`${id}-imports`}>{t('settings.imports.title', 'Imports')}</h3>
+        <div className="settings-row">
+          <div>
+            <Label htmlFor={`${id}-trash-originals`}>
+              {t('settings.imports.trashOriginals', 'Move originals to the system bin by default')}
+            </Label>
+            <p id={`${id}-trash-originals-help`}>
+              {t(
+                'settings.imports.cleanupDescription',
+                'Preselect source cleanup in import dialogs. You can change it for each import. Linked library originals and incomplete archives are always kept.'
+              )}
+            </p>
+          </div>
+          <Switch
+            id={`${id}-trash-originals`}
+            data-testid="trash-originals-default"
+            aria-describedby={`${id}-trash-originals-help`}
+            checked={settings.trashOriginalsByDefault === true}
+            onCheckedChange={(checked) =>
+              setSettings((current) => ({ ...current, trashOriginalsByDefault: checked }))
+            }
+          />
+        </div>
+      </section>
+
       <section className="settings-group" aria-labelledby={`${id}-connections`}>
         <h3 id={`${id}-connections`}>{t('settings.general.connections', 'Connections')}</h3>
         <div className="settings-row">

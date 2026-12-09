@@ -12,7 +12,8 @@ import {
   IPlayerStats,
   AddModFileResult,
   DeleteModFileResult,
-  BulkDeleteModFilesResult
+  BulkDeleteModFilesResult,
+  ArchiveImportResult
 } from '@shared/schema'
 import { createLogger } from '@shared/logger'
 import type { ModFileSelectionResult } from '@shared/mod-file-selection'
@@ -304,11 +305,14 @@ export const api = {
     return handleApiResponse<IModFile[]>(response)
   },
 
-  addToCatalog: async (file: Omit<IModFile, 'id'>): Promise<AddModFileResult> => {
+  addToCatalog: async (
+    file: Omit<IModFile, 'id'>,
+    trashOriginal = false
+  ): Promise<AddModFileResult> => {
     const response = await fetch(`${API_BASE}/api/mod-files/catalog`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(file)
+      body: JSON.stringify({ ...file, trashOriginal })
     })
     return handleApiResponse<AddModFileResult>(response)
   },
@@ -767,13 +771,18 @@ export const api = {
     return handleApiResponse(response)
   },
 
-  archiveImport: async (tempDir: string, filesToImport: unknown[]): Promise<unknown[]> => {
+  archiveImport: async (
+    tempDir: string,
+    filesToImport: unknown[],
+    trashOriginal = false
+  ): Promise<ArchiveImportResult> => {
     const response = await fetch(`${API_BASE}/api/mod-files/archive-import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tempDir, filesToImport })
+      body: JSON.stringify({ tempDir, filesToImport, trashOriginal })
     })
-    return handleApiResponse(response)
+    const result = await handleApiResponse<ArchiveImportResult | IModFile[]>(response)
+    return Array.isArray(result) ? { files: result } : result
   },
 
   // ── Config File API ──────────────────────────────────

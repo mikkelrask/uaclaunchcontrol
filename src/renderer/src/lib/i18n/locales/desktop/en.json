@@ -805,5 +805,18 @@
   "catalog.postImport.title": "Create a protocol?",
   "catalog.postImport.description": "Use {count, plural, one {this mod file} other {these # mod files}} in a new protocol. Review its settings before saving.",
   "catalog.postImport.dismiss": "Dismiss protocol offer",
-  "catalog.notification.tryAgain": "Check that the imported files are still in your catalog, then try again from Notifications."
+  "catalog.notification.tryAgain": "Check that the imported files are still in your catalog, then try again from Notifications.",
+  "catalog.cleanup.checkbox": "Move original to bin",
+  "catalog.cleanup.partialHelp": "The archive is kept when any contents are skipped or left unselected.",
+  "catalog.cleanup.help": "Only copied originals are moved. Linked library originals and UAC-managed files are always kept.",
+  "catalog.cleanup.trashed": "Original moved to the system bin.",
+  "catalog.cleanup.failed": "The import succeeded, but the original could not be moved to the system bin.",
+  "catalog.cleanup.protected": "Original kept because it belongs to a linked library or UAC-managed files.",
+  "catalog.cleanup.notCopied": "Original kept because no new managed copy was needed.",
+  "catalog.cleanup.partialKept": "Original archive kept because some contents were not imported.",
+  "catalog.cleanup.unverified": "Original kept because a safe copy could not be verified.",
+  "settings.imports.title": "Imports",
+  "settings.imports.trashOriginals": "Move originals to the system bin by default",
+  "settings.imports.cleanupDescription": "Preselect source cleanup in import dialogs. You can change it for each import. Linked library originals and incomplete archives are always kept.",
+  "catalog.cleanup.about": "About source cleanup"
 }
