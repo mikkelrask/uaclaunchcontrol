@@ -1,0 +1,495 @@
+// Exercise config selection, Test/Save, replacement and cancellation in the real renderer.
+// This never starts the real backend or reads/writes the user's collection.
+const { app, BrowserWindow, ipcMain, session } = require('electron')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const root = path.resolve(__dirname, '../..')
+const renderer = path.join(root, 'out/renderer/index.html')
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-configs-electron-'))
+const screenshotDirectory = process.env.UAC_PROTOCOLS_SCREENSHOT_DIR
+app.setPath('userData', profile)
+app.disableHardwareAcceleration()
+const deadline = setTimeout(() => app.exit(1), 120000)
+let window
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function evaluate(expression) {
+  try {
+    return await window.webContents.executeJavaScript(expression)
+  } catch (error) {
+    throw new Error(`Renderer expression failed: ${expression.slice(0, 600)}`, { cause: error })
+  }
+}
+async function waitFor(expression, description = expression) {
+  const end = Date.now() + 10000
+  while (Date.now() < end) {
+    if (await evaluate(expression)) return
+    await pause(40)
+  }
+  throw new Error(`Timed out: ${description}`)
+}
+async function click(selector, text) {
+  await evaluate(`document.querySelectorAll('[toast-close]').forEach(element => element.click())`)
+  await waitFor(`!document.querySelector('li[data-swipe-direction]')`)
+
+  const point = await evaluate(`(async () => {
+    const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && (${JSON.stringify(text)} === undefined || el.textContent.trim() === ${JSON.stringify(text)}))
+    if (!element) throw new Error('Missing fixture control: ' + ${JSON.stringify(selector)})
+    const animations = []
+    for (let parent = element; parent; parent = parent.parentElement) {
+      animations.push(...parent.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity))
+    }
+    await Promise.allSettled(animations.map(animation => animation.finished))
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    if (!element.contains(hit)) throw new Error('Fixture control covered by: ' + hit?.outerHTML.slice(0, 250))
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+  })()`)
+  const zoom = window.webContents.getZoomFactor()
+  const inputPoint = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...inputPoint })
+  window.webContents.sendInputEvent({
+    type: 'mouseDown',
+    button: 'left',
+    clickCount: 1,
+    ...inputPoint
+  })
+  window.webContents.sendInputEvent({
+    type: 'mouseUp',
+    button: 'left',
+    clickCount: 1,
+    ...inputPoint
+  })
+  await pause(50)
+}
+async function fill(selector, value) {
+  await click(selector)
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A', modifiers: ['control'] })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] })
+  await waitFor(
+    `(() => { const input = document.querySelector(${JSON.stringify(selector)}); return input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length })()`
+  )
+  if (value) await window.webContents.insertText(value)
+  else {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
+  }
+  await waitFor(
+    `document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}`
+  )
+}
+async function capture(name) {
+  if (!screenshotDirectory) return
+  await evaluate(`(async () => {
+    const animations = document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+    await Promise.allSettled(animations.map(animation => animation.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })()`)
+  fs.mkdirSync(screenshotDirectory, { recursive: true })
+  // Offscreen Chromium can retire a compositor surface during native resize or
+  // zoom. Retry that transient capture failure; interaction assertions still fail normally.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const screenshot = await window.webContents.capturePage()
+      fs.writeFileSync(path.join(screenshotDirectory, `${name}.png`), screenshot.toPNG())
+      return
+    } catch (error) {
+      if (!String(error).includes('UnknownVizError') || attempt === 2) throw error
+      await pause(100)
+    }
+  }
+}
+
+async function key(keyCode) {
+  await evaluate(`document.querySelectorAll('[toast-close]').forEach(element => element.click())`)
+  await waitFor(`!document.querySelector('li[data-swipe-direction]')`)
+
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  await pause(60)
+}
+
+const configPanel = '[data-testid="protocol-config-control"]'
+const settings = {
+  language: 'en',
+  theme: 'dark',
+  uiScale: 100,
+  defaultView: 'grid',
+  modsDirectory: '/fixture/mods',
+  wadFilesDirectory: '/fixture/wads',
+  savegamesPath: '/fixture/saves',
+  configPath: '/fixture/uac',
+  defaultSourcePortId: 'gz',
+  defaultDoomVersionId: 'doom2',
+  sourcePorts: [{ id: 'gz', name: 'GZDoom', family: 'gzdoom', executablePath: '/fixture/gzdoom' }],
+  registryLookupEnabled: false,
+  autoUpdateEnabled: false,
+  showLaunchPreview: true,
+  databaseLinkPresets: []
+}
+const versions = [
+  { id: 'doom2', name: 'Doom II', slug: 'doom2', defaultIwad: '/fixture/doom2.wad' }
+]
+const catalog = [
+  {
+    id: 1,
+    name: 'Combat mod',
+    fileName: 'combat.pk3',
+    filePath: 'files/combat.pk3',
+    hashValue: 'combat',
+    fileType: 'PK3',
+    configTemplate: {
+      md5Hash: 'combat-config',
+      configFile: 'combat-config.ini',
+      name: 'Combat controls',
+      sourcePortFamily: 'gzdoom'
+    }
+  },
+  {
+    id: 2,
+    name: 'Teleport mod',
+    fileName: 'teleport.pk3',
+    filePath: 'files/teleport.pk3',
+    hashValue: 'teleport',
+    fileType: 'PK3',
+    configTemplate: {
+      md5Hash: 'teleport-config',
+      configFile: 'teleport-config.ini',
+      name: 'Teleport controls',
+      sourcePortFamily: 'gzdoom'
+    }
+  }
+]
+let pickerResult = { canceled: true, filePaths: [] }
+let failPrepare = true
+let revision = 0
+let saved
+const catalogSaves = [],
+  preparations = [],
+  launches = [],
+  saves = [],
+  contents = new Map(),
+  errors = []
+contents.set('combat-config.ini', 'mouse3=grenade')
+contents.set('teleport-config.ini', 'mouse3=teleport')
+ipcMain.on('get-first-run', (event) => {
+  event.returnValue = false
+})
+ipcMain.handle('get-app-version', () => '1.2.1')
+ipcMain.handle('get-install-type', () => ({ isAppImage: false, isSystemInstalled: true }))
+ipcMain.handle('set-zoom-factor', () => {})
+ipcMain.handle('open-config-file', () => {})
+async function chooseConfig(choice) {
+  await click(`${configPanel} [role="combobox"]`)
+  await waitFor(`!!document.querySelector('[role="listbox"]')`)
+  await click(`[role="option"][data-config-choice="${choice}"]`)
+  await waitFor(`!document.querySelector('[role="listbox"]')`)
+}
+let capturedEditor = false
+async function installPage() {
+  await window.loadFile(renderer)
+  await evaluate("location.hash = '/install'")
+  await waitFor(
+    `!!document.querySelector('[data-testid="protocol-advanced-toggle"]') && !!document.querySelector('input[name="title"]')`
+  )
+  assert.equal(
+    await evaluate(`!!document.querySelector('${configPanel}')`),
+    false,
+    'Install config should start inside collapsed Advanced'
+  )
+  await click('[data-testid="protocol-advanced-toggle"]')
+  await waitFor(`!!document.querySelector('${configPanel}')`)
+  assert.equal(
+    await evaluate(
+      `!!document.querySelector('[data-testid="protocol-advanced-settings"] ${configPanel}')`
+    ),
+    true
+  )
+  await waitFor(
+    `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Test' && !button.disabled)`
+  )
+}
+async function editProtocol() {
+  await evaluate(
+    `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'ADJUST').click()`
+  )
+  await waitFor(
+    `!!document.querySelector('[role="dialog"] [data-testid="protocol-advanced-toggle"]')`
+  )
+  assert.equal(
+    await evaluate(`!!document.querySelector('[role="dialog"] ${configPanel}')`),
+    false,
+    'Editor config should start collapsed'
+  )
+  assert.equal(
+    await evaluate(`!!document.querySelector('[role="dialog"] code')`),
+    false,
+    'Command preview clutters the default editor'
+  )
+  if (!capturedEditor) {
+    await evaluate(`document.querySelectorAll('[toast-close]').forEach(element => element.click())`)
+    await waitFor(`!document.querySelector('li[data-swipe-direction]')`)
+    await capture('protocol-editor-default')
+    window.setSize(820, 680)
+    await waitFor('innerHeight === 680')
+    await waitFor(
+      `(() => {
+      const save = [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Save Changes').getBoundingClientRect()
+      return save.bottom <= innerHeight && save.top >= 0
+    })()`,
+      'Editor footer settles within the resized viewport'
+    )
+    const bounds = await evaluate(`(() => {
+      const dialog = document.querySelector('[role="dialog"]')
+      const save = [...dialog.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save Changes').getBoundingClientRect()
+      return { scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth, bottom: save.bottom, top: save.top, height: innerHeight }
+    })()`)
+    assert(
+      bounds.scrollWidth <= bounds.clientWidth && bounds.bottom <= bounds.height && bounds.top >= 0,
+      'Editor controls overflow the narrow layout: ' + JSON.stringify(bounds)
+    )
+    await capture('protocol-editor-narrow')
+    window.setSize(1280, 900)
+    await waitFor('innerHeight === 900')
+    capturedEditor = true
+  }
+  await click('[role="dialog"] [data-testid="protocol-advanced-toggle"]')
+  await waitFor(`!!document.querySelector('[role="dialog"] ${configPanel}')`)
+}
+app.whenReady().then(async () => {
+  try {
+    const isolated = session.fromPartition('configs-smoke')
+    isolated.webRequest.onBeforeRequest(
+      { urls: ['http://*/*', 'https://*/*'] },
+      (details, callback) => callback({ cancel: !details.url.startsWith('http://localhost:7666/') })
+    )
+    await isolated.protocol.handle('http', async (request) => {
+      const url = new URL(request.url)
+      let result = [],
+        status = 200
+      const body =
+        request.method === 'GET' || request.method === 'OPTIONS' ? undefined : await request.json()
+      if (request.method === 'OPTIONS') result = {}
+      else if (url.pathname === '/api/settings') result = settings
+      else if (url.pathname === '/api/versions') result = versions
+      else if (url.pathname.startsWith('/api/player-data'))
+        result = { rank: 'cadet', achievements: {}, stats: {} }
+      else if (/^\/api\/mod-files\/catalog\/\d+$/.test(url.pathname) && request.method === 'PUT') {
+        const file = catalog.find((file) => file.id === Number(url.pathname.split('/').pop()))
+        Object.assign(file, body)
+        catalogSaves.push(body)
+        result = file
+      } else if (url.pathname === '/api/mod-files/catalog') result = catalog
+      else if (url.pathname === '/api/mod-files/selection')
+        result = {
+          files: catalog.filter((f) => body.fileIds.includes(f.id)),
+          missingFileIds: [],
+          missingDependencyHashes: []
+        }
+      else if (url.pathname === '/api/dialog/open') {
+        result = pickerResult
+        pickerResult = { canceled: true, filePaths: [] }
+      } else if (url.pathname === '/api/configs/upload') {
+        result = { hash: 'imported', configFile: 'imported.ini' }
+        contents.set('imported.ini', 'mouse3=bundled')
+      } else if (url.pathname === '/api/configs/prepare') {
+        preparations.push(body)
+        if (failPrepare) {
+          status = 500
+          result = {
+            message:
+              'No current source port config was found. Use Import config to choose your settings file, or start fresh.'
+          }
+        } else {
+          const configFile = `${body.protocolId}-revision-${++revision}.ini`
+          contents.set(
+            configFile,
+            body.choice.kind === 'template' ? contents.get(`${body.choice.templateHash}.ini`) : ''
+          )
+          result = {
+            configFile,
+            source: body.choice.kind,
+            sourceName: body.choice.sourceName,
+            sourcePortFamily: 'gzdoom',
+            ...(body.choice.templateHash ? { templateHash: body.choice.templateHash } : {})
+          }
+        }
+      } else if (url.pathname === '/api/configs/snapshot')
+        result = {
+          hash: 'working-snapshot',
+          content: contents.get(body.configFile),
+          fileName: body.configFile
+        }
+      else if (url.pathname.startsWith('/api/configs/') && request.method === 'GET')
+        result = { content: contents.get(`${url.pathname.split('/').pop()}.ini`) }
+      else if (url.pathname === '/api/protocols/test-launch') {
+        launches.push(body)
+        result = { success: true }
+      } else if (
+        (url.pathname === '/api/protocols' && request.method === 'POST') ||
+        (url.pathname.startsWith('/api/protocols/') && request.method === 'PUT')
+      ) {
+        saved = { ...body.protocol, files: body.files }
+        saves.push(body)
+        result = saved
+      } else if (url.pathname === '/api/protocols') result = saved ? [saved] : []
+      else if (url.pathname.startsWith('/api/protocols/') && request.method === 'GET')
+        result = { protocol: saved, files: saved.files }
+      return new Response(JSON.stringify(result), {
+        status,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type'
+        }
+      })
+    })
+    window = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        session: isolated,
+        sandbox: true,
+        contextIsolation: true,
+        offscreen: true,
+        backgroundThrottling: false,
+        preload: path.join(root, 'out/preload/index.js')
+      }
+    })
+    window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
+    await installPage()
+    assert(
+      (await evaluate(`document.querySelector('${configPanel}').textContent`)).includes(
+        'Private copy of my source port settings'
+      )
+    )
+    await click('button', 'Test')
+    await waitFor(`document.body.textContent.includes('No current source port config was found')`)
+    assert.equal(launches.length, 0)
+    assert.equal(saves.length, 0)
+
+    failPrepare = false
+    await installPage()
+    await fill('input[name="title"]', 'Config smoke protocol')
+    await click('button', 'Add files')
+    const picker = '[data-testid="mod-file-picker"]'
+    await waitFor(`!!document.querySelector('${picker}')`)
+    for (const id of [1, 2]) await click(`${picker} [data-mod-file-id="${id}"] [role="checkbox"]`)
+    await click(`${picker} button`, 'Add selected (2)')
+    await waitFor(`!document.querySelector('${picker}')`)
+    await waitFor(
+      `document.querySelector('${configPanel} [role="alert"]')?.textContent.includes('Several')`
+    )
+    await evaluate(`document.querySelector('${configPanel}').scrollIntoView({ block: 'center' })`)
+    await capture('config-multiple-templates')
+    await click('button', 'Create Protocol')
+    await pause(150)
+    assert.equal(saves.length, 0, 'Ambiguous templates silently created a protocol')
+    await chooseConfig('template:teleport-config')
+    await click('button', 'Test')
+    await waitFor(`document.body.textContent.includes('Game launched')`)
+    assert.equal(launches.length, 1)
+    const tested = launches.at(-1).protocol.protocolConfig.configFile
+    contents.set(tested, 'mouse3=teleport-custom')
+    await click('button', 'Create Protocol')
+    await waitFor("location.hash === '#/'")
+    assert.equal(
+      saved.protocolConfig.configFile,
+      tested,
+      'Save discarded settings changed during Test'
+    )
+    assert.equal(contents.get('teleport-config.ini'), 'mouse3=teleport')
+
+    await editProtocol()
+    await chooseConfig('fresh')
+    await click('[role="dialog"] button', 'LAUNCH')
+    await waitFor(`document.body.textContent.includes('Process')`)
+    assert.notEqual(launches.at(-1).protocol.protocolConfig.configFile, tested)
+    await key('Escape')
+    await waitFor(`document.body.textContent.includes('Discard changes?')`)
+    await click('[role="dialog"] button', 'Discard')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    assert.equal(saved.protocolConfig.configFile, tested, 'Cancel replaced the saved config')
+    assert.equal(contents.get(tested), 'mouse3=teleport-custom')
+
+    await editProtocol()
+    await chooseConfig('fresh')
+    await click('[role="dialog"] button', 'Save Changes')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    const replacement = saved.protocolConfig.configFile
+    assert.notEqual(replacement, tested)
+    assert.equal(saved.configHistory.at(-1).configFile, tested)
+    await editProtocol()
+    await click(`${configPanel} button`, 'Restore previous config')
+    await click('[role="dialog"] button', 'Save Changes')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    assert.equal(saved.protocolConfig.configFile, tested)
+    assert.equal(saved.configHistory.at(-1).configFile, replacement)
+
+    await editProtocol()
+    pickerResult = { canceled: false, filePaths: ['/fixture/modpack-recommended.ini'] }
+    await click(`${configPanel} button`, 'Import config…')
+    await waitFor(
+      `document.querySelector('${configPanel} [role="combobox"]').textContent.includes('modpack-recommended.ini')`
+    )
+    await click('[role="dialog"] button', 'Save Changes')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    assert.equal(saved.protocolConfig.templateHash, 'imported')
+    contents.set(saved.protocolConfig.configFile, 'mouse3=bundled-custom')
+    await editProtocol()
+    await evaluate(`(() => {
+      const original = URL.createObjectURL
+      URL.createObjectURL = (blob) => { window.exportedBlob = blob; return original(blob) }
+      HTMLAnchorElement.prototype.click = function () {}
+    })()`)
+    await click('[data-testid="protocol-more-actions"]')
+    await click('[role="menuitem"]', 'Export JSON')
+    await waitFor('!!window.exportedBlob')
+    const exported = await evaluate('window.exportedBlob.text().then(JSON.parse)')
+    assert.equal(exported.configs['working-snapshot'].content, 'mouse3=bundled-custom')
+    assert.equal(exported.game.protocolConfig.templateHash, 'working-snapshot')
+    await evaluate(`document.querySelector('${configPanel}').scrollIntoView({ block: 'center' })`)
+    await capture('config-protocol-editor')
+    await key('Escape')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    const workingFile = saved.protocolConfig.configFile
+    await installPage()
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(
+      `!!document.querySelector('[data-testid="mod-file-catalog"] button[title="Edit"]')`
+    )
+    await click('[data-testid="mod-file-catalog"] button[title="Edit"]')
+    await waitFor(`!!document.querySelector('#edit-template-name')`)
+    await fill('#edit-template-name', 'Combat config for Zandronum')
+    await click('#edit-template-port')
+    await click('[role="option"]', 'zandronum')
+    await capture('config-catalogue-template')
+    await click('[role="dialog"] button', 'Save Changes')
+    await waitFor(`!document.querySelector('[role="dialog"]')`)
+    assert.equal(catalogSaves.at(-1).configTemplate.name, 'Combat config for Zandronum')
+    assert.equal(catalogSaves.at(-1).configTemplate.sourcePortFamily, 'zandronum')
+    assert.equal(
+      saved.protocolConfig.configFile,
+      workingFile,
+      'Template changes replaced an existing protocol config'
+    )
+    assert.equal(contents.get(workingFile), 'mouse3=bundled-custom')
+    assert.equal(errors.length, 0)
+    console.log(
+      'Config smoke passed: collapsed Advanced defaults, responsive editor layout, failed-copy protection, multiple-template selection, Test/Save reuse, cancellation, replacement/history restore, standalone import and working-copy export.'
+    )
+    clearTimeout(deadline)
+    app.exit(0)
+  } catch (error) {
+    console.error(error)
+    try {
+      await capture('config-failure')
+    } catch {}
+    clearTimeout(deadline)
+    app.exit(1)
+  }
+})

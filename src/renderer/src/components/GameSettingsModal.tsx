@@ -34,10 +34,20 @@ import { ProtocolConfigControl } from './ProtocolConfigControl'
 import { ProtocolScreenshotPicker } from './ProtocolScreenshotPicker'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
 import { DeleteProtocolDialog } from './DeleteProtocolDialog'
+import { useProtocolConfig } from '@/hooks/useProtocolConfig'
+import type { ConfigChoice } from '@shared/protocol-config'
+import type { ModConfigTemplate } from '@shared/schema'
 import { useProtocolActions } from '@/hooks/useProtocolActions'
 import { useExportModpack } from '@/hooks/useExportModpack'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator
+} from '@/components/ui/dropdown-menu'
 import { CopyButton } from '@/components/ui/copy-button'
-import { Download, Gamepad2, Trash2, Save, Play } from 'lucide-react'
+import { Download, Gamepad2, Trash2, Save, Play, ChevronDown, MoreHorizontal } from 'lucide-react'
 import { slugify, buildLaunchCommand } from '@/lib/utils'
 
 interface GameSettingsModalProps {
@@ -67,6 +77,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
   onClose,
   doomVersions,
   sourcePorts,
+  defaultSourcePortId,
   showLaunchPreview = true,
   registerAttemptClose
 }) => {
@@ -74,15 +85,22 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
 
   const [protocol, setProtocol] = useState<IProtocol>(initialProtocol)
   const [files, setFiles] = useState<InsertModFile[]>(initialFiles)
+  const [configChoice, setConfigChoice] = useState<ConfigChoice>({
+    kind: initialProtocol.protocolConfig ? 'keep' : 'shared'
+  })
+  const [configTemplates, setConfigTemplates] = useState<ModConfigTemplate[]>([])
+  const configChanged = configChoice.kind !== (initialProtocol.protocolConfig ? 'keep' : 'shared')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   // Unsaved-changes detection — covers every field edit and mod file change
   const isDirty = useMemo(
     () =>
+      configChanged ||
       JSON.stringify(protocol) !== JSON.stringify(initialProtocol) ||
       JSON.stringify(files) !== JSON.stringify(initialFiles),
-    [protocol, files, initialProtocol, initialFiles]
+    [protocol, files, initialProtocol, initialFiles, configChanged]
   )
 
   // Guard outside-click/Escape dismissal when there are unsaved changes
@@ -100,16 +118,44 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     queryFn: api.getSettings
   })
 
+  const selectedPort =
+    sourcePorts.find((p) => p.id === protocol.sourcePortId) ||
+    sourcePorts.find((p) => p.id === defaultSourcePortId) ||
+    sourcePorts.find((p) => !p.ignored)
+  const config = useProtocolConfig({
+    protocolId,
+    choice: configChoice,
+    files,
+    templates: configTemplates,
+    sourcePort: selectedPort,
+    existingConfig: protocol.protocolConfig
+  })
+  const prepareProtocol = async (): Promise<IProtocol> => {
+    let protocolConfig: IProtocol['protocolConfig']
+    try {
+      protocolConfig = await config.prepare()
+    } catch (error) {
+      setAdvancedOpen(true)
+      throw error
+    }
+    const previous = protocol.protocolConfig
+    const configHistory =
+      previous && previous.configFile !== protocolConfig?.configFile
+        ? [...(protocol.configHistory || []), previous]
+        : protocol.configHistory
+    return { ...protocol, protocolConfig, configHistory }
+  }
+
   // Compute launch command preview
   const launchCommand = useMemo(() => {
-    const sourcePort = sourcePorts.find((p) => p.id === protocol.sourcePortId)
+    if (config.error || (config.resolved.kind !== 'shared' && !config.activeConfig)) return ''
+    const sourcePort = selectedPort
     const doomVersion = doomVersions?.find((v) => v.id === protocol.doomVersionId)
 
     // Compute config file path for protocol-specific config
     let configPath: string | undefined
-    if (protocol.protocolConfig?.configFile && settings?.modsDirectory) {
-      const baseDir = settings.modsDirectory.replace(/\/mods$/, '').replace(/\\mods$/, '')
-      configPath = `${baseDir}/data/cfgs/${protocol.protocolConfig.configFile}`
+    if (config.activeConfig?.configFile && settings?.configPath) {
+      configPath = `${settings.configPath}/data/cfgs/${config.activeConfig.configFile}`
     }
 
     return buildLaunchCommand({
@@ -123,26 +169,33 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
       savegamesPath: settings?.savegamesPath,
       configPath
     })
-  }, [protocol, files, sourcePorts, doomVersions, settings])
-
-  const {
-    handleSave,
-    handleDelete,
-    handleLaunch,
-    handleCreateFreshConfig,
-    isSaving,
-    isDeleting,
-    isLaunching,
-    isCreatingConfig
-  } = useProtocolActions({
-    protocolId,
+  }, [
     protocol,
     files,
-    onClose,
-    onConfigCreated: (result) => setProtocol((prev) => ({ ...prev, protocolConfig: result }))
-  })
+    selectedPort,
+    doomVersions,
+    settings,
+    config.activeConfig,
+    config.error,
+    config.resolved.kind
+  ])
 
-  const { handleExport } = useExportModpack(protocol, files, doomVersions, sourcePorts)
+  const { handleSave, handleDelete, handleLaunch, isSaving, isDeleting, isLaunching } =
+    useProtocolActions({
+      protocolId,
+      protocol,
+      files,
+      onClose,
+      prepareProtocol
+    })
+
+  const { handleExport } = useExportModpack(
+    protocol,
+    files,
+    doomVersions,
+    sourcePorts,
+    prepareProtocol
+  )
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -155,40 +208,21 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     setProtocol((prev) => ({ ...prev, [name]: value }))
   }
 
-  const configStatus = protocol.protocolConfig
-    ? {
-        hasConfig: true,
-        statusText: t(
-          'library.editor.isolatedConfigLinked',
-          'Isolated config linked ({configFile}).',
-          { configFile: String(protocol.protocolConfig.configFile) }
-        )
-      }
-    : {
-        hasConfig: false,
-        statusText: t(
-          'library.editor.noIsolatedConfigYetThisProtocolSharesTheSource',
-          "No isolated config yet — this protocol shares the source port's global settings."
-        )
-      }
-
   return (
-    <div className="flex-1 overflow-y-auto min-h-0">
-      <div className="space-y-4 p-4">
-        <div className="flex gap-4 mb-4">
+    <div className="flex flex-col min-h-0">
+      <div className="space-y-4 p-5 min-h-0 overflow-y-auto">
+        <div className="flex items-start gap-4">
           <ProtocolScreenshotPicker
+            compact
             title={protocol.title || protocol.name || ''}
             screenshotPath={protocol.screenshotPath}
             onScreenshotChange={(fileName) =>
               setProtocol((prev) => ({ ...prev, screenshotPath: fileName }))
             }
           />
-          <div className="flex-1 space-y-4">
+          <div className="flex-1 min-w-0 space-y-3">
             <div>
-              <Label
-                htmlFor="title"
-                className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
-              >
+              <Label htmlFor="title" className="text-sm text-app-secondary">
                 {t('library.editor.label', 'Label')}
               </Label>
               <Input
@@ -200,10 +234,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
               />
             </div>
             <div>
-              <Label
-                htmlFor="description"
-                className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
-              >
+              <Label htmlFor="description" className="text-sm text-app-secondary">
                 {t('library.editor.description', 'Description')}
               </Label>
               <Textarea
@@ -211,168 +242,222 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
                 name="description"
                 value={protocol.description || ''}
                 onChange={handleInputChange}
-                className="bg-app-primary border-app"
-                rows={3}
+                className="bg-app-primary border-app min-h-16 resize-y"
+                rows={2}
               />
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <h3 className="text-lg mb-2">
-              {t('library.editor.baseConfiguration', 'Base Configuration')}
-            </h3>
-            <div className="bg-app-primary p-3 rounded space-y-2">
-              <div>
-                <Label
-                  htmlFor="doomVersionId"
-                  className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
-                >
-                  {t('library.editor.baseWad', 'Base WAD')}
-                </Label>
-                <Select
-                  value={protocol.doomVersionId?.toString() || ''}
-                  onValueChange={(value) => handleSelectChange('doomVersionId', value)}
-                >
-                  <SelectTrigger className="bg-app-secondary border-app">
-                    <SelectValue
-                      placeholder={t('library.editor.selectDoomVersion', 'Select Doom Version')}
-                    />
-                  </SelectTrigger>
-                  <SelectContent className="bg-app-secondary border-app text-app-primary">
-                    {doomVersions?.map((version) => (
-                      <SelectItem key={version.id} value={version.id.toString()}>
-                        {version.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
-                <Label
-                  htmlFor="sourcePortId"
-                  className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
-                >
-                  {t('library.editor.sourcePort', 'Source Port')}
-                </Label>
-                <Combobox
-                  value={protocol.sourcePortId || ''}
-                  onValueChange={(value) => handleSelectChange('sourcePortId', value)}
-                  options={sourcePorts
-                    .filter((p) => !p.ignored)
-                    .map((p) => ({
-                      value: p.id,
-                      label: p.name,
-                      description: p.version
-                    }))}
-                  placeholder={t('library.editor.selectASourcePort', 'Select a source port')}
-                  className="w-full bg-app-secondary border-app"
+            <Label htmlFor="doomVersionId" className="text-sm text-app-secondary">
+              {t('library.editor.baseWad', 'Base WAD')}
+            </Label>
+            <Select
+              value={protocol.doomVersionId?.toString() || ''}
+              onValueChange={(value) => handleSelectChange('doomVersionId', value)}
+            >
+              <SelectTrigger className="bg-app-secondary border-app">
+                <SelectValue
+                  placeholder={t('library.editor.selectDoomVersion', 'Select Doom Version')}
                 />
-              </div>
-
-              <div>
-                <Label
-                  htmlFor="saveDirectory"
-                  className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
-                >
-                  {t('library.editor.saveDirectory', 'Save Directory')}
-                </Label>
-                <Input
-                  id="saveDirectory"
-                  name="saveDirectory"
-                  value={protocol.saveDirectory || ''}
-                  placeholder={t('library.editor.savePathExample', 'e.g. {path}', {
-                    path: `~/saves/${slugify(protocol.title || 'game')}`
-                  })}
-                  onChange={handleInputChange}
-                  className="bg-app-secondary border-app"
-                />
-              </div>
-            </div>
+              </SelectTrigger>
+              <SelectContent className="bg-app-secondary border-app text-app-primary">
+                {doomVersions?.map((version) => (
+                  <SelectItem key={version.id} value={version.id.toString()}>
+                    {version.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           <div>
-            <h3 className="text-lg mb-2">{t('library.editor.modFiles', 'Mod Files')}</h3>
-            <ModFileList files={files} onChange={setFiles} />
+            <Label htmlFor="sourcePortId" className="text-sm text-app-secondary">
+              {t('library.editor.sourcePort', 'Source Port')}
+            </Label>
+            <Combobox
+              value={protocol.sourcePortId || ''}
+              onValueChange={(value) => handleSelectChange('sourcePortId', value)}
+              options={sourcePorts
+                .filter((p) => !p.ignored)
+                .map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  description: p.version
+                }))}
+              placeholder={t('library.editor.selectASourcePort', 'Select a source port')}
+              className="w-full bg-app-secondary border-app"
+            />
           </div>
         </div>
 
-        <ProtocolConfigControl
-          hasConfig={configStatus.hasConfig}
-          statusText={configStatus.statusText}
-          onCreateFresh={handleCreateFreshConfig}
-          isCreating={isCreatingConfig}
-        />
+        <section className="space-y-3 border-t border-app pt-4">
+          <h3 className="text-base font-semibold">{t('library.editor.modFiles', 'Mod Files')}</h3>
+          <ModFileList files={files} onChange={setFiles} />
+        </section>
 
-        <div>
-          <Label
-            htmlFor="launchParameters"
-            className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold"
+        <section className="border-t border-app pt-1">
+          <button
+            type="button"
+            data-testid="protocol-advanced-toggle"
+            aria-expanded={advancedOpen}
+            aria-controls="protocol-editor-advanced"
+            onClick={() => setAdvancedOpen((open) => !open)}
+            className="flex w-full items-center justify-between gap-3 py-3 text-left hover:text-app-primary text-app-secondary"
           >
-            {t('library.editor.launchParameters', 'Launch Parameters')}
-          </Label>
-          <Input
-            id="launchParameters"
-            name="launchParameters"
-            value={protocol.launchParameters || ''}
-            onChange={handleInputChange}
-            placeholder="-skill 4 -warp 01"
-            className="bg-app-primary border-app font-mono text-sm"
-          />
-        </div>
+            <span className="text-sm font-semibold">{t('config.layout.advanced', 'Advanced')}</span>
+            <span className={`ml-auto text-xs ${config.error ? 'text-red-400' : 'text-app-muted'}`}>
+              {config.error
+                ? t('config.layout.attention', 'Configuration needs attention')
+                : t('config.layout.editorSummary', 'Config, save folder and launch options')}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {advancedOpen && (
+            <div
+              id="protocol-editor-advanced"
+              data-testid="protocol-advanced-settings"
+              className="space-y-5 pb-2 pt-2"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <Label htmlFor="saveDirectory" className="text-sm text-app-secondary">
+                    {t('library.editor.saveDirectory', 'Save Directory')}
+                  </Label>
+                  <Input
+                    id="saveDirectory"
+                    name="saveDirectory"
+                    value={protocol.saveDirectory || ''}
+                    placeholder={t('library.editor.savePathExample', 'e.g. {path}', {
+                      path: `~/saves/${slugify(protocol.title || 'game')}`
+                    })}
+                    onChange={handleInputChange}
+                    className="bg-app-secondary border-app"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="launchParameters" className="text-sm text-app-secondary">
+                    {t('library.editor.launchParameters', 'Launch Parameters')}
+                  </Label>
+                  <Input
+                    id="launchParameters"
+                    name="launchParameters"
+                    value={protocol.launchParameters || ''}
+                    onChange={handleInputChange}
+                    placeholder="-skill 4 -warp 01"
+                    className="bg-app-primary border-app font-mono text-sm"
+                  />
+                </div>
+              </div>
+              <ProtocolConfigControl
+                choice={configChoice}
+                resolved={config.resolved}
+                candidates={config.candidates}
+                onChange={setConfigChoice}
+                sourcePortFamily={selectedPort?.family}
+                activeConfig={config.activeConfig}
+                hasExistingConfig={!!protocol.protocolConfig}
+                error={config.error}
+                disabled={config.isPreparing || isSaving || isLaunching}
+                onImport={(template) =>
+                  setConfigTemplates((previous) => [
+                    ...previous.filter((c) => c.md5Hash !== template.md5Hash),
+                    template
+                  ])
+                }
+                onOpen={async (reveal) => {
+                  const prepared = await config.prepare()
+                  if (prepared) await api.openConfigFile(prepared.configFile, reveal)
+                }}
+                onRestore={
+                  protocol.configHistory?.length
+                    ? () => {
+                        setProtocol((previous) => ({
+                          ...previous,
+                          protocolConfig: previous.configHistory!.at(-1),
+                          configHistory: [
+                            ...previous.configHistory!.slice(0, -1),
+                            ...(previous.protocolConfig ? [previous.protocolConfig] : [])
+                          ]
+                        }))
+                        setConfigChoice({ kind: 'keep' })
+                      }
+                    : undefined
+                }
+              />
+              {showLaunchPreview && launchCommand && (
+                <div className="rounded-md bg-app-primary border border-app p-3 group">
+                  <div className="text-xs text-app-muted mb-1">
+                    {t('library.editor.launchPreview', 'Launch Preview')}
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <code className="text-xs text-app-muted font-mono break-all opacity-70 flex-1 min-w-0">
+                      {launchCommand}
+                    </code>
+                    <CopyButton text={launchCommand} className="mt-0.5" />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
-      {showLaunchPreview && launchCommand && (
-        <div className="px-4 py-2 bg-app-primary border-t border-app shrink-0 group">
-          <div className="text-[0.625rem] uppercase tracking-widest text-app-muted font-mono font-bold mb-0.5 opacity-60">
-            {t('library.editor.launchPreview', 'Launch Preview')}
-          </div>
-          <div className="flex items-start gap-2">
-            <code className="text-xs text-app-muted font-mono break-all opacity-70 flex-1 min-w-0">
-              {launchCommand}
-            </code>
-            <CopyButton text={launchCommand} className="mt-0.5" />
-          </div>
-        </div>
-      )}
-      <DialogFooter className="flex justify-between items-center bg-app-secondary border-t border-app p-4 shrink-0">
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={handleExport}
-            className="bg-app-primary hover:bg-app-hover text-app-primary border-app"
-            disabled={files.length === 0}
+      <DialogFooter className="flex flex-row justify-between sm:justify-between items-center gap-3 bg-app-secondary border-t border-app p-4 shrink-0">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-app-muted"
+              data-testid="protocol-more-actions"
+            >
+              <MoreHorizontal className="h-4 w-4 mr-1.5" />
+              {t('config.layout.more', 'More')}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            side="top"
+            className="bg-app-secondary text-app-primary border-app"
           >
-            <Download className="w-4 h-4 mr-2" />
-            {t('library.editor.exportJson', 'Export JSON')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setShowDeleteConfirm(true)}
-            className="bg-app-primary hover:bg-app-hover text-app-primary border-app"
-            disabled={isDeleting}
-          >
-            <Trash2 className="w-4 h-4 mr-2" />
-            {t('library.editor.deleteInstance', 'Delete Instance')}
-          </Button>
-        </div>
-
-        <div>
+            <DropdownMenuItem
+              onSelect={() => void handleExport()}
+              disabled={files.length === 0 || config.isPreparing || isSaving || isLaunching}
+            >
+              <Download className="h-4 w-4" />
+              {t('library.editor.exportJson', 'Export JSON')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="bg-app-primary" />
+            <DropdownMenuItem
+              onSelect={() => setShowDeleteConfirm(true)}
+              disabled={isDeleting || isSaving || isLaunching || config.isPreparing}
+              className="text-red-400"
+            >
+              <Trash2 className="h-4 w-4" />
+              {t('library.editor.deleteInstance', 'Delete Instance')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="flex items-center gap-2">
           <Button
             variant="outline"
             onClick={handleSave}
-            className="mr-2 bg-app-primary hover:bg-app-hover text-app-primary border-app"
-            disabled={isSaving}
+            className="bg-app-primary hover:bg-app-hover text-app-primary border-app"
+            disabled={isSaving || config.isPreparing || isLaunching}
           >
-            <Save className="w-4 h-4 mr-2" />
+            <Save className="w-4 h-4 mr-1.5" />
             {t('library.editor.saveChanges', 'Save Changes')}
           </Button>
           <Button
             onClick={handleLaunch}
             className="bg-accent-highlight hover:opacity-90 text-white"
-            disabled={isLaunching}
+            disabled={isLaunching || config.isPreparing || isSaving}
           >
             <Play className="w-4 h-4 mr-1.5 fill-current" />
             {isLaunching
@@ -451,15 +536,18 @@ export const GameSettingsModal: React.FC<GameSettingsModalProps> = ({
 
     if (catalogFiles && catalogFiles.length > 0) {
       const files = protoFiles.map((file) => {
-        const catalogMatch = catalogFiles.find(
-          (c) => c.hashValue === file.hashValue || c.fileName === file.fileName
+        const catalogMatch = catalogFiles.find((c) =>
+          file.hashValue
+            ? c.hashValue === file.hashValue
+            : !!file.fileName && c.fileName === file.fileName
         )
         if (catalogMatch) {
           return {
             ...file,
             hashValue: file.hashValue || catalogMatch.hashValue || '',
             filePath: file.filePath || catalogMatch.filePath || '',
-            url: file.url || catalogMatch.url || ''
+            url: file.url || catalogMatch.url || '',
+            configTemplate: file.configTemplate || catalogMatch.configTemplate
           }
         }
         return file
@@ -477,9 +565,17 @@ export const GameSettingsModal: React.FC<GameSettingsModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (open) return
+        const event = new Event('close', { cancelable: true })
+        attemptCloseRef.current(event)
+        if (!event.defaultPrevented) onClose()
+      }}
+    >
       <DialogContent
-        className="bg-app-primary shadow-2xl border-app max-w-4xl h-[85vh] flex flex-col p-0 overflow-hidden"
+        className="bg-app-primary shadow-2xl border-app max-w-3xl max-h-[85vh] flex flex-col gap-0 p-0 overflow-hidden"
         onPointerDownOutside={(event) => attemptCloseRef.current(event)}
         onEscapeKeyDown={(event) => attemptCloseRef.current(event)}
       >

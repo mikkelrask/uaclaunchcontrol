@@ -20,8 +20,7 @@ interface ICustomAPI {
   onGameEventDetected: (
     callback: (
       data: { protocolId?: string } & (
-        | { type: 'MAP_REACHED'; mapName: string }
-        | { type: 'CHEAT_ACTIVATED'; cheat: string }
+        { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
   ) => void
@@ -35,6 +34,7 @@ interface ICustomAPI {
   triggerFakeUpdate: () => Promise<void>
   getInstallType: () => Promise<{ isAppImage: boolean; isSystemInstalled: boolean }>
   getPathForFile: (file: File) => string
+  openConfigFile: (fileName: string, reveal?: boolean) => Promise<void>
   openLogFile: (filePath: string) => Promise<void>
   setZoomFactor: (factor: number) => Promise<void>
 }

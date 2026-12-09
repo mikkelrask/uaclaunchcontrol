@@ -1,6 +1,8 @@
 // Mod file catalog management
 import fs from 'fs-extra'
 import path from 'path'
+import { randomUUID } from 'crypto'
+import { storedConfigPath } from './protocol-configs'
 import type {
   IModFile,
   ModProtocolConfig,
@@ -335,7 +337,10 @@ export async function writeScreenshotFromBase64(
  * etc.) rather than being forced to .cfg, so lookups need to discover it.
  */
 function findConfigFile(key: string): string | null {
+  if (!/^[\w.-]+$/.test(key) || key.includes('..')) throw new Error('Invalid config key')
   if (!fs.existsSync(CFGS_DIR)) return null
+  if (/\.(cfg|ini|conf|json)$/i.test(key) && fs.existsSync(storedConfigPath(key)))
+    return storedConfigPath(key)
   const match = fs.readdirSync(CFGS_DIR).find((f) => f.startsWith(`${key}.`))
   return match ? path.join(CFGS_DIR, match) : null
 }
@@ -353,8 +358,8 @@ export async function createBlankProtocolConfig(
     initStorage()
     await fs.ensureDir(CFGS_DIR)
     const normalizedExt = ext.startsWith('.') ? ext : `.${ext}`
-    const configFile = `${protocolId}${normalizedExt}`
-    const dest = path.join(CFGS_DIR, configFile)
+    const configFile = `${protocolId}-${randomUUID()}${normalizedExt}`
+    const dest = storedConfigPath(configFile)
     await fs.writeFile(dest, '', 'utf-8')
     debug(`Created blank protocol config: ${dest}`)
     return { configFile }
@@ -385,8 +390,8 @@ export async function copyConfigForProtocol(
       throw new Error(`Config template not found for hash: ${templateHash}`)
     }
     const ext = path.extname(src)
-    const configFile = `${protocolId}${ext}`
-    const dest = path.join(CFGS_DIR, configFile)
+    const configFile = `${protocolId}-${randomUUID()}${ext}`
+    const dest = storedConfigPath(configFile)
 
     await fs.copy(src, dest, { overwrite: true })
     debug(`Copied config template ${templateHash} to protocol ${protocolId}`)
@@ -429,10 +434,18 @@ export async function readConfigFileContent(key: string): Promise<string> {
  * Writes back to whatever extension the file already has; falls back to
  * .cfg only if no file exists yet for this key.
  */
-export async function writeConfigFileContent(key: string, content: string): Promise<string> {
+export async function writeConfigFileContent(
+  key: string,
+  content: string,
+  originalFileName?: string
+): Promise<string> {
   try {
     initStorage()
-    const filePath = findConfigFile(key) ?? path.join(CFGS_DIR, `${key}.cfg`)
+    if (!/^[\w-]+$/.test(key)) throw new Error('Invalid config key')
+    const ext = path.extname(originalFileName || '').toLowerCase() || '.cfg'
+    if (!['.cfg', '.ini', '.conf', '.json'].includes(ext))
+      throw new Error('Unsupported configuration format')
+    const filePath = findConfigFile(key) ?? storedConfigPath(`${key}${ext}`)
     await fs.ensureDir(CFGS_DIR)
     await fs.writeFile(filePath, content, 'utf-8')
     debug(`Wrote config file: ${filePath}`)

@@ -4,6 +4,8 @@ import * as storage from '../storage'
 import { fileService } from './fileService'
 import { IProtocol, IModFile, IDoomVersion, IAppSettings } from '@shared/schema'
 import { MODS_DIR } from '../storage'
+import { storedConfigPath } from '../storage/protocol-configs'
+import fs from 'fs-extra'
 import { debug } from '@shared/debug'
 
 import { createLogger } from '@shared/logger'
@@ -134,7 +136,19 @@ export class GameService {
     // Add per-protocol config file (-config)
     let configArgs: string[] = []
     if (protocol.protocolConfig?.configFile) {
-      const cfgPath = path.join(storage.CFGS_DIR, protocol.protocolConfig.configFile)
+      const cfgPath = storedConfigPath(protocol.protocolConfig.configFile)
+      if (!(await fs.pathExists(cfgPath)))
+        throw new Error(
+          'The protocol configuration is missing. Replace it in Protocol Settings before launching.'
+        )
+      if (
+        /(?:^|\s)-config(?:\s|=)/i.test(
+          [doomVersion?.args, protocol.launchParameters].filter(Boolean).join(' ')
+        )
+      )
+        throw new Error(
+          'Remove -config from launch parameters before using a private protocol configuration.'
+        )
       configArgs = ['-config', cfgPath]
     }
 

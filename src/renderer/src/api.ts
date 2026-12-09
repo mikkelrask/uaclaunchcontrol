@@ -787,6 +787,34 @@ export const api = {
 
   // ── Config File API ──────────────────────────────────
 
+  prepareProtocolConfig: async (
+    protocolId: string,
+    sourcePortId: string,
+    choice: import('@shared/protocol-config').ConfigChoice
+  ): Promise<import('@shared/schema').ModProtocolConfig> => {
+    const response = await fetch(`${API_BASE}/api/configs/prepare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocolId, sourcePortId, choice })
+    })
+    return handleApiResponse(response)
+  },
+
+  snapshotProtocolConfig: async (
+    configFile: string
+  ): Promise<{ hash: string; content: string; fileName: string }> => {
+    const response = await fetch(`${API_BASE}/api/configs/snapshot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ configFile })
+    })
+    return handleApiResponse(response)
+  },
+
+  openConfigFile: async (fileName: string, reveal = false): Promise<void> => {
+    await window.api.openConfigFile(fileName, reveal)
+  },
+
   /** Upload a config file: hash it, copy to cfgs dir, return metadata. */
   uploadConfigFile: async (filePath: string): Promise<{ hash: string; configFile: string }> => {
     const response = await fetch(`${API_BASE}/api/configs/upload`, {
@@ -831,11 +859,11 @@ export const api = {
   },
 
   /** Write a config file content (for import reconstruction). */
-  writeConfigContent: async (key: string, content: string): Promise<void> => {
+  writeConfigContent: async (key: string, content: string, fileName?: string): Promise<void> => {
     const response = await fetch(`${API_BASE}/api/configs/${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, content })
+      body: JSON.stringify({ key, content, fileName })
     })
     await handleApiResponse<void>(response)
   }

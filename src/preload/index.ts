@@ -22,8 +22,7 @@ const api = {
   onGameEventDetected: (
     callback: (
       data: { protocolId?: string } & (
-        | { type: 'MAP_REACHED'; mapName: string }
-        | { type: 'CHEAT_ACTIVATED'; cheat: string }
+        { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
   ) => ipcRenderer.on('game-event-detected', (_event, data) => callback(data)),
@@ -40,6 +39,8 @@ const api = {
   getInstallType: () => ipcRenderer.invoke('get-install-type'),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   openLogFile: (filePath: string) => ipcRenderer.invoke('open-log-file', filePath),
+  openConfigFile: (fileName: string, reveal = false) =>
+    ipcRenderer.invoke('open-config-file', fileName, reveal),
   setZoomFactor: (factor: number) => ipcRenderer.invoke('set-zoom-factor', factor)
 }
 

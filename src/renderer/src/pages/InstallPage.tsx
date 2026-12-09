@@ -18,6 +18,8 @@ import { dispatchAchievementEvent, buildUnlockToasts } from '@/lib/achievements'
 import { CatalogManager } from '@/components/CatalogManager'
 import { api } from '@/api'
 import { formSchema } from '@/lib/install/schema'
+import { useProtocolConfig } from '@/hooks/useProtocolConfig'
+import { ProtocolConfigControl } from '@/components/ProtocolConfigControl'
 import { useFileReorder } from '@/hooks/useFileReorder'
 import { useJsonDrop } from '@/lib/install/useJsonDrop'
 import { applyModpackImport, matchImportFiles } from '@/lib/install/applyModpackImport'
@@ -67,9 +69,8 @@ export const InstallPage: React.FC = () => {
   const [browserLinksOpened, setBrowserLinksOpened] = useState(false)
 
   // Generated up front (not at submit time) so it's stable across the whole
-  // time the form is being filled out — used as the protocol's real id and,
-  // if "isolated config" is checked, as the id a fresh config file is
-  // created against at submit time. InstallPage fully unmounts on
+  // time the form is being filled out — used as the protocol's real id and
+  // as the owner of a private config prepared for Test or Save. The page unmounts on
   // navigation back to '/', so a fresh value is naturally generated again
   // next time this page is visited.
   const [pendingProtocolId] = useState(() => Date.now().toString())
@@ -129,7 +130,8 @@ export const InstallPage: React.FC = () => {
       sourcePortId: defaultPortId,
       saveDirectory: '',
       launchParameters: '',
-      isolatedConfig: false
+      configChoice: { kind: 'auto' },
+      configTemplates: []
     }
   })
 
@@ -237,7 +239,42 @@ export const InstallPage: React.FC = () => {
   const watchedSaveDir = form.watch('saveDirectory')
   const watchedLaunchParams = form.watch('launchParameters')
 
+  const configChoice = form.watch('configChoice') || { kind: 'auto' as const }
+  const configTemplates = form.watch('configTemplates')
+  const config = useProtocolConfig({
+    protocolId: pendingProtocolId,
+    choice: configChoice,
+    files,
+    templates: configTemplates,
+    sourcePort: settings.sourcePorts?.find((p) => p.id === watchedSourcePortId)
+  })
+  const configControl = (
+    <ProtocolConfigControl
+      choice={configChoice}
+      resolved={config.resolved}
+      candidates={config.candidates}
+      sourcePortFamily={settings.sourcePorts?.find((p) => p.id === watchedSourcePortId)?.family}
+      activeConfig={config.activeConfig}
+      error={config.error}
+      disabled={config.isPreparing}
+      onChange={(choice) => form.setValue('configChoice', choice, { shouldDirty: true })}
+      onImport={(template) =>
+        form.setValue('configTemplates', [
+          ...(form.getValues('configTemplates') || []).filter(
+            (c) => c.md5Hash !== template.md5Hash
+          ),
+          template
+        ])
+      }
+      onOpen={async (reveal) => {
+        const prepared = await config.prepare()
+        if (prepared) await api.openConfigFile(prepared.configFile, reveal)
+      }}
+    />
+  )
+
   const launchCommand = useMemo(() => {
+    if (config.error || (config.resolved.kind !== 'shared' && !config.activeConfig)) return ''
     const sp = (settings as IAppSettings)?.sourcePorts?.find((p) => p.id === watchedSourcePortId)
     const dv = versions.find((v) => v.id === watchedDoomVersionId)
 
@@ -249,9 +286,16 @@ export const InstallPage: React.FC = () => {
       saveDirectory: watchedSaveDir,
       launchParameters: watchedLaunchParams,
       modsDirectory: (settings as IAppSettings)?.modsDirectory,
-      savegamesPath: (settings as IAppSettings)?.savegamesPath
+      savegamesPath: (settings as IAppSettings)?.savegamesPath,
+      configPath:
+        config.activeConfig && settings.configPath
+          ? `${settings.configPath}/data/cfgs/${config.activeConfig.configFile}`
+          : undefined
     })
   }, [
+    config.activeConfig,
+    config.error,
+    config.resolved.kind,
     watchedSourcePortId,
     watchedDoomVersionId,
     watchedSaveDir,
@@ -332,14 +376,6 @@ export const InstallPage: React.FC = () => {
     toast,
     setFiles
   })
-
-  // Mod file carrying a config template, if one of the chosen files has one —
-  // surfaced as a note next to the isolated-config checkbox, since checking
-  // it overrides this auto-seed (see onSubmit).
-  const templateFile = files.find((f) => f.configTemplate)
-  const templateSeedName = templateFile
-    ? templateFile.name || templateFile.fileName || t('install.page.aModFile', 'a mod file')
-    : null
 
   // Copy for the post-import download prompt (registry handoff).
   const missingDownloadCopy = useMemo(() => {
@@ -453,44 +489,15 @@ export const InstallPage: React.FC = () => {
     debug('[DEBUG] files state at submit:', files)
     debug('[DEBUG] fileData to process:', fileData)
 
-    // An explicit "isolated config" checkbox always wins over auto-seeding
-    // from a mod's template. The config file itself is only created here,
-    // at actual submit time — not when the checkbox is ticked — so
-    // abandoning the form never leaves an orphaned config file on disk for
-    // a protocol that was never created.
-    if (data.isolatedConfig) {
-      try {
-        const result = await api.createBlankConfig(uniqueId)
-        protocol.protocolConfig = { configFile: result.configFile }
-      } catch (error: unknown) {
-        toast({
-          title: 'FATAL: config_create_failed',
-          description: t(
-            'install.page.failedToCreateIsolatedConfig',
-            'Failed to create isolated config: {error}',
-            { error: String(error) }
-          ),
-          variant: 'destructive'
-        })
-        return
-      }
-    } else if (templateFile?.configTemplate) {
-      try {
-        const protocolConfig = await api.copyConfigForProtocol(
-          templateFile.configTemplate.md5Hash,
-          uniqueId
-        )
-        protocol.protocolConfig = protocolConfig
-        toast({
-          title: 'SYSTEM: config_seeded',
-          description: t('install.page.seededConfigFrom', 'Seeded config from "{name}"', {
-            name: String(templateFile.name || templateFile.fileName || 'unknown')
-          })
-        })
-      } catch (err: unknown) {
-        log.warn('[DEBUG] Failed to seed config for protocol:', err)
-        // Non-fatal — protocol still created without config
-      }
+    try {
+      protocol.protocolConfig = await config.prepare()
+    } catch (error) {
+      toast({
+        title: t('config.choice.failed', 'Could not prepare configuration'),
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive'
+      })
+      return
     }
 
     createMutation.mutate({ protocol, files: fileData })
@@ -573,7 +580,25 @@ export const InstallPage: React.FC = () => {
                     toast={toast}
                     onSubmit={onSubmit}
                     handleFilesChange={handleFilesChange}
-                    templateSeedName={templateSeedName}
+                    configControl={configControl}
+                    configError={config.error}
+                    isPreparingConfig={config.isPreparing}
+                    onTest={async () => {
+                      const values = form.getValues()
+                      const protocolConfig = await config.prepare()
+                      await api.testLaunch(
+                        {
+                          id: pendingProtocolId,
+                          name: values.title,
+                          doomVersionId: values.doomVersionId,
+                          sourcePortId: values.sourcePortId,
+                          saveDirectory: values.saveDirectory,
+                          launchParameters: values.launchParameters,
+                          protocolConfig
+                        },
+                        files
+                      )
+                    }}
                   />
                 </TabsContent>
 

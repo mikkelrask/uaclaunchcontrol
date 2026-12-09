@@ -19,6 +19,8 @@ import { REGISTRY_API_URL } from '@shared/registry-config'
 import { isLanguagePreference } from '@shared/locales'
 import { modFileSelectionSchema, resolveModFileSelection } from '@shared/mod-file-selection'
 import { modFileDeletionSchema } from '@shared/mod-file-deletion'
+import { configChoiceSchema } from '@shared/protocol-config'
+import { prepareProtocolConfig, snapshotProtocolConfig } from './storage/protocol-configs'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -266,6 +268,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const saved = await gameService.saveProtocol(protocol, files)
+      if (!saved)
+        throw new Error('Could not save protocol. Your configuration has not been applied.')
       return res.status(201).json(saved)
     }, '/api/protocols')
   )
@@ -283,6 +287,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       protocol.id = id
       const updated = await gameService.saveProtocol(protocol, files)
+      if (!updated)
+        throw new Error('Could not save protocol. Your configuration has not been applied.')
       return res.json(updated)
     }, '/api/protocols/:id')
   )
@@ -576,6 +582,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // === Config File API ===
 
+  app.post(
+    '/api/configs/prepare',
+    wrapRoute(async (req, res) => {
+      const request = z
+        .object({
+          protocolId: z.string().min(1),
+          sourcePortId: z.string().min(1),
+          choice: configChoiceSchema
+        })
+        .parse(req.body)
+      return res.json(
+        await prepareProtocolConfig(request.protocolId, request.sourcePortId, request.choice)
+      )
+    }, '/api/configs/prepare')
+  )
+
+  app.post(
+    '/api/configs/snapshot',
+    wrapRoute(async (req, res) => {
+      const { configFile } = z.object({ configFile: z.string() }).parse(req.body)
+      return res.json(await snapshotProtocolConfig(configFile))
+    }, '/api/configs/snapshot')
+  )
+
   /** Create a blank, isolated config for a protocol with no originating template. */
   app.post(
     '/api/configs/blank',
@@ -638,7 +668,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // rather than forcing .cfg — source ports read these as plain INI-style
       // text regardless of extension, so this is purely about keeping the
       // stored copy honest about what it actually is.
-      const ext = path.extname(filePath) || '.cfg'
+      const ext = path.extname(filePath).toLowerCase() || '.cfg'
+      if (!['.ini', '.cfg', '.conf', '.json'].includes(ext))
+        return res
+          .status(400)
+          .json({ message: 'Choose an INI, CFG, CONF or JSON configuration file.' })
       const configFile = `${hash}${ext}`
       const destPath = path.join(storage.CFGS_DIR, configFile)
       await fs.ensureDir(storage.CFGS_DIR)
@@ -660,11 +694,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     '/api/configs/:key',
     wrapRoute(async (req, res) => {
       const key: string = req.params.key as string
-      const { content } = req.body
-      if (!key || !content) {
+      const { content, fileName } = req.body
+      if (!key || typeof content !== 'string') {
         return res.status(400).json({ message: 'Missing key or content' })
       }
-      await storage.writeConfigFileContent(key, content)
+      await storage.writeConfigFileContent(key, content, fileName)
       return res.json({ success: true })
     }, '/api/configs/:key')
   )

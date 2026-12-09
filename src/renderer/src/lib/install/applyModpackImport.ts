@@ -21,7 +21,7 @@ export interface ToastLike {
 }
 
 export interface ApplyModpackImportOptions {
-  form: UseFormReturn<z.infer<typeof formSchema>>
+  form: Pick<UseFormReturn<z.infer<typeof formSchema>>, 'setValue' | 'getValues'>
   versions: IDoomVersion[]
   settings: IAppSettings
   setFiles: React.Dispatch<React.SetStateAction<IModFile[]>>
@@ -100,7 +100,16 @@ export function matchImportFiles(
     // Attach configTemplate if configHash is present and config content was written
     const configTemplate =
       impFile.configHash && importConfigs?.[impFile.configHash]
-        ? { configFile: `${impFile.configHash}.cfg`, md5Hash: impFile.configHash }
+        ? {
+            configFile: `${impFile.configHash}.cfg`,
+            md5Hash: impFile.configHash,
+            ...(importConfigs[impFile.configHash].sourcePortFamily
+              ? { sourcePortFamily: importConfigs[impFile.configHash].sourcePortFamily }
+              : {}),
+            ...(importConfigs[impFile.configHash].fileName
+              ? { originalFileName: importConfigs[impFile.configHash].fileName }
+              : {})
+          }
         : undefined
 
     if (catalogMatch) {
@@ -145,11 +154,7 @@ export async function applyModpackImport(
   if (importConfigs) {
     const entries = Object.entries(importConfigs)
     for (const [hash, cfg] of entries) {
-      try {
-        await api.writeConfigContent(hash, cfg.content)
-      } catch (err: unknown) {
-        log.warn(`Failed to write config ${hash}:`, err)
-      }
+      await api.writeConfigContent(hash, cfg.content, cfg.fileName)
     }
     if (entries.length > 0) {
       toast({
@@ -162,6 +167,39 @@ export async function applyModpackImport(
       })
     }
   }
+
+  // A bundled protocol config is its own starting point, independent of any mod.
+  const protocolHash = game.protocolConfig?.templateHash
+  const bundled = protocolHash ? importConfigs?.[protocolHash] : undefined
+  if (game.protocolConfig && !bundled)
+    throw new Error(
+      'This modpack references a configuration but does not include its contents. Import the original config file separately, or ask for a new modpack export.'
+    )
+  form.setValue(
+    'configTemplates',
+    bundled && protocolHash
+      ? [
+          {
+            configFile: `${protocolHash}.cfg`,
+            md5Hash: protocolHash,
+            name: bundled.name || game.title || 'Imported modpack',
+            originalFileName: bundled.fileName,
+            sourcePortFamily: bundled.sourcePortFamily || game.protocolConfig?.sourcePortFamily
+          }
+        ]
+      : []
+  )
+  form.setValue(
+    'configChoice',
+    bundled && protocolHash
+      ? {
+          kind: 'template',
+          templateHash: protocolHash,
+          sourceName: bundled.name || game.title || 'Imported modpack',
+          sourcePortFamily: bundled.sourcePortFamily || game.protocolConfig?.sourcePortFamily
+        }
+      : { kind: 'auto' }
+  )
 
   // Populate form
   form.setValue('title', game.title || '')

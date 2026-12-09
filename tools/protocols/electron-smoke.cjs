@@ -410,7 +410,7 @@ app.whenReady().then(async () => {
             missingDependencyHashes: fileIds.includes(6) ? ['absent'] : []
           }
         }
-      } else if (url.pathname === '/api/configs/copy-for-protocol') {
+      } else if (url.pathname === '/api/configs/prepare') {
         writes.push({ path: url.pathname, data: await request.json() })
         result = { configFile: 'protocol.cfg', templateHash: 'cfg' }
       } else if (url.pathname === '/api/protocols' && request.method === 'POST') {
@@ -946,7 +946,7 @@ app.whenReady().then(async () => {
     )
 
     assert(
-      writes.some((write) => write.path === '/api/configs/copy-for-protocol'),
+      writes.some((write) => write.path === '/api/configs/prepare'),
       'Config template was not seeded'
     )
     // Disk imports must use the regular dialogs, and add only their result to this draft.

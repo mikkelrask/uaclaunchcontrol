@@ -9,15 +9,17 @@ import { createLogger } from '@shared/logger'
 const log = createLogger('useExportModpack')
 /** Builds and downloads a `.uac-modpack` JSON export, inlining referenced config file contents. */
 export function useExportModpack(
-  protocol: IProtocol,
+  initialProtocol: IProtocol,
   files: InsertModFile[],
   doomVersions: IDoomVersion[] | undefined,
-  sourcePorts: ISourcePort[]
+  sourcePorts: ISourcePort[],
+  prepareProtocol?: () => Promise<IProtocol>
 ): { handleExport: () => Promise<void> } {
   const { toast } = useToast()
 
-  const handleExport = async (): Promise<void> => {
+  const exportModpack = async (): Promise<void> => {
     const { t } = getTranslate('desktop')
+    const protocol = prepareProtocol ? await prepareProtocol() : initialProtocol
 
     const doomVersion = doomVersions?.find((v) => v.id === protocol.doomVersionId)
     const portName = protocol.sourcePortId
@@ -25,30 +27,36 @@ export function useExportModpack(
       : 'gzdoom'
 
     // Collect config file contents referenced by files and protocol
-    const configs: Record<string, { content: string }> = {}
+    const configs: NonNullable<import('@/lib/install/types').UacModpackImport['configs']> = {}
 
     // From file configTemplates
     for (const f of files) {
       if (f.configTemplate?.md5Hash && !configs[f.configTemplate.md5Hash]) {
         try {
           const content = await api.readConfigContent(f.configTemplate.md5Hash)
-          configs[f.configTemplate.md5Hash] = { content }
+          configs[f.configTemplate.md5Hash] = {
+            content,
+            fileName: f.configTemplate.originalFileName || f.configTemplate.configFile,
+            sourcePortFamily: f.configTemplate.sourcePortFamily,
+            name: f.configTemplate.name
+          }
         } catch {
           log.warn(`Failed to read config ${f.configTemplate.md5Hash} for export`)
         }
       }
     }
 
-    // From protocolConfig (the template it was seeded from)
-    if (protocol.protocolConfig?.templateHash && !configs[protocol.protocolConfig.templateHash]) {
-      try {
-        const content = await api.readConfigContent(protocol.protocolConfig.templateHash)
-        configs[protocol.protocolConfig.templateHash] = { content }
-      } catch {
-        log.warn(
-          `Failed to read protocol config ${protocol.protocolConfig.templateHash} for export`
-        )
+    // Export the working copy, including in-game changes, rather than its original template.
+    let exportedConfig: IProtocol['protocolConfig']
+    if (protocol.protocolConfig) {
+      const snapshot = await api.snapshotProtocolConfig(protocol.protocolConfig.configFile)
+      configs[snapshot.hash] = {
+        content: snapshot.content,
+        fileName: snapshot.fileName,
+        name: protocol.title || protocol.name,
+        sourcePortFamily: protocol.protocolConfig.sourcePortFamily
       }
+      exportedConfig = { ...protocol.protocolConfig, templateHash: snapshot.hash }
     }
 
     // Screenshot: a bare filename lives in the local images directory and
@@ -72,14 +80,14 @@ export function useExportModpack(
 
     const exportData = {
       format: 'uac-modpack',
-      version: '1.1',
+      version: '1.2',
       game: {
         title: protocol.title || protocol.name,
         description: protocol.description || '',
         doomVersionSlug: doomVersion?.slug || '',
         sourcePort: portName,
         launchParameters: protocol.launchParameters || '',
-        ...(protocol.protocolConfig ? { protocolConfig: protocol.protocolConfig } : {}),
+        ...(exportedConfig ? { protocolConfig: exportedConfig } : {}),
         ...(protocol.screenshotPath && !isLocalScreenshot
           ? { screenshotPath: protocol.screenshotPath }
           : {}),
@@ -122,5 +130,17 @@ export function useExportModpack(
     })
   }
 
+  const handleExport = async (): Promise<void> => {
+    try {
+      await exportModpack()
+    } catch (error) {
+      const { t } = getTranslate('desktop')
+      toast({
+        title: t('config.choice.exportFailed', 'Could not export configuration'),
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive'
+      })
+    }
+  }
   return { handleExport }
 }

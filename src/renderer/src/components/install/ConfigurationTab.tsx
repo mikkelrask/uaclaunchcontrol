@@ -1,4 +1,4 @@
-import { T, useTranslate } from '@tolgee/react'
+import { useTranslate } from '@tolgee/react'
 import React, { useState } from 'react'
 import type { UseMutationResult } from '@tanstack/react-query'
 import type { IModFile, IAppSettings, IDoomVersion, IProtocol } from '@shared/schema'
@@ -15,7 +15,6 @@ import {
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Select,
   SelectContent,
@@ -52,18 +51,18 @@ export interface ConfigurationTabProps {
   toast: ToastLike
   onSubmit: (data: z.infer<typeof formSchema>) => Promise<void>
   handleFilesChange: (newFiles: IModFile[]) => void
-  /** Name of the mod file that would auto-seed a config, if any — shown as a
-   *  note next to the isolated-config checkbox since checking it overrides
-   *  that auto-seed. */
-  templateSeedName: string | null
+  configError?: string
+  configControl: React.ReactNode
+  isPreparingConfig: boolean
+  onTest: () => Promise<void>
 }
 
 /**
  * The "Configuration" tab content — the main form for creating a new launch protocol.
  * Grouped into a "Protocol Identity" panel (label, cover, description — the fields
  * that make a protocol recognizable in the library) and a collapsed "Advanced"
- * section (base WAD / source port overrides, save dir, launch parameters, isolated
- * config), plus drag-reorderable mod file selection, launch preview, and submit.
+ * section (base WAD / source port overrides, save dir, launch parameters), plus
+ * mod file selection, explicit configuration choice, launch preview, and submit.
  */
 export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
   form,
@@ -76,16 +75,24 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
   toast,
   onSubmit,
   handleFilesChange,
-  templateSeedName
+  configControl,
+  configError,
+  isPreparingConfig,
+  onTest
 }) => {
   const { t } = useTranslate('desktop')
 
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const isolatedConfigChecked = form.watch('isolatedConfig')
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+      <form
+        onSubmit={form.handleSubmit(async (data) => {
+          setAdvancedOpen(true)
+          await onSubmit(data)
+        })}
+        className="space-y-6"
+      >
         {/* Protocol Identity — what makes this protocol recognizable */}
         <div className="bg-app-secondary p-4 rounded-xl border border-app shadow-xs space-y-4">
           <div>
@@ -235,22 +242,34 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
         <div className="border border-app rounded-xl bg-app-secondary overflow-hidden">
           <button
             type="button"
+            data-testid="protocol-advanced-toggle"
+            aria-expanded={advancedOpen}
+            aria-controls="install-protocol-advanced"
             onClick={() => setAdvancedOpen((open) => !open)}
             className="w-full flex items-center justify-between gap-3 px-4 py-3 text-xs uppercase tracking-widest text-app-muted font-mono font-bold hover:text-app-primary hover:bg-app-hover transition-colors"
           >
             <span>
               {t(
-                'install.configuration.advancedBaseWadSourcePortSavePathIsolatedConfig',
-                'Advanced — base WAD & source port, save path, isolated config'
+                'config.layout.installAdvanced',
+                'Advanced — base WAD, source port, config and launch options'
               )}
             </span>
+            {configError && (
+              <span className="ml-auto text-xs text-red-400">
+                {t('config.layout.attention', 'Configuration needs attention')}
+              </span>
+            )}
             <ChevronDown
               className={`w-4 h-4 shrink-0 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
             />
           </button>
 
           {advancedOpen && (
-            <div className="p-4 pt-0 space-y-4 border-t border-app">
+            <div
+              id="install-protocol-advanced"
+              data-testid="protocol-advanced-settings"
+              className="p-4 pt-0 space-y-4 border-t border-app"
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
                 <FormField
                   control={form.control}
@@ -384,51 +403,7 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                   )}
                 />
               </div>
-
-              <FormField
-                control={form.control}
-                name="isolatedConfig"
-                render={({ field }) => (
-                  <FormItem className="flex flex-row items-start gap-3 rounded-lg border border-app bg-app-primary p-3 space-y-0">
-                    <FormControl>
-                      <Checkbox
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                        className="mt-0.5"
-                      />
-                    </FormControl>
-                    <div className="space-y-1 leading-none">
-                      <div>
-                        <FormLabel className="text-sm font-normal text-app-primary cursor-pointer">
-                          {t(
-                            'install.configuration.createAnIsolatedConfigForThisProtocol',
-                            'Create an isolated config for this protocol'
-                          )}
-                        </FormLabel>
-                      </div>
-                      <p className="text-xs text-app-muted">
-                        {t(
-                          'install.configuration.aPrivateCopyOfTheSourcePortSCurrent',
-                          "A private copy of the source port's current settings, so changes here won't affect other protocols. Created automatically when you save."
-                        )}
-                      </p>
-                    </div>
-                  </FormItem>
-                )}
-              />
-
-              {templateSeedName && !isolatedConfigChecked && (
-                <p className="text-xs text-app-muted italic">
-                  <T
-                    ns="desktop"
-                    keyName="install.configuration.thisProtocolWillUseTheSavedConfigFromUnless"
-                    defaultValue={
-                      'This protocol will use the saved config from "{templateSeedName}" unless you check the box above.'
-                    }
-                    params={{ templateSeedName: templateSeedName }}
-                  />
-                </p>
-              )}
+              {configControl}
             </div>
           )}
         </div>
@@ -447,20 +422,11 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
             type="button"
             variant="outline"
             className="border-accent-highlight/40 text-accent-highlight hover:bg-accent-highlight/10"
-            disabled={!form.watch('doomVersionId')}
+            disabled={isPreparingConfig || createMutation.isPending || !form.watch('doomVersionId')}
             onClick={async () => {
-              const vals = form.getValues()
+              setAdvancedOpen(true)
               try {
-                await api.testLaunch(
-                  {
-                    name: vals.title,
-                    doomVersionId: vals.doomVersionId,
-                    sourcePortId: vals.sourcePortId,
-                    saveDirectory: vals.saveDirectory,
-                    launchParameters: vals.launchParameters
-                  },
-                  files
-                )
+                await onTest()
                 toast({
                   title: 'SYSTEM: test_launch',
                   description: t(
@@ -483,7 +449,12 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
           <Button
             type="submit"
             className="bg-accent-highlight hover:opacity-90"
-            disabled={!form.watch('title') || !form.watch('doomVersionId')}
+            disabled={
+              isPreparingConfig ||
+              createMutation.isPending ||
+              !form.watch('title') ||
+              !form.watch('doomVersionId')
+            }
           >
             <Plus className="w-4 h-4 mr-2" />
             {createMutation.isPending

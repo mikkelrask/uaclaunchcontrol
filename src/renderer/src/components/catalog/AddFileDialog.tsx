@@ -110,13 +110,10 @@ export function AddFileDialog({
             onBrowseConfigFile={onBrowseConfigFile}
             onClearConfigFile={onClearConfigFile}
             configTemplateHelpText={t(
-              'catalog.add.whenThisModIsAddedToAProtocolThe',
-              'When this mod is added to a protocol, the config will be copied so each protocol has its own isolated copy.'
+              'config.catalog.help',
+              'Offer this as a starting template when creating a protocol. Selecting it creates a private copy. Updating the template does not change existing protocols.'
             )}
-            configTemplatePlaceholder={t(
-              'catalog.add.noConfigLinkedGlobalDefaultsApply',
-              'No config linked — global defaults apply'
-            )}
+            configTemplatePlaceholder={t('config.catalog.noTemplate', 'No template attached')}
             namePlaceholder={t('catalog.add.prettyNameForTheMod', 'Pretty name for the mod')}
             versionPlaceholder={t('catalog.add.eG10V21', 'e.g., 1.0, v2.1')}
             urlLabel={t('catalog.add.urlModdbForum', 'URL (ModDB, forum)')}

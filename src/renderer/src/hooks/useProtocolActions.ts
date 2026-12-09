@@ -1,6 +1,4 @@
 import { useTranslate } from '@tolgee/react'
-import { getTranslate } from '@/lib/i18n'
-import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api'
 import { useToast } from '@/hooks/use-toast'
@@ -15,33 +13,30 @@ interface UseProtocolActionsArgs {
   protocol: IProtocol
   files: InsertModFile[]
   onClose: () => void
-  onConfigCreated: (result: { configFile: string; templateHash?: string }) => void
+  prepareProtocol: () => Promise<IProtocol>
 }
 
 interface UseProtocolActionsResult {
   handleSave: () => void
   handleDelete: () => void
   handleLaunch: () => void
-  handleCreateFreshConfig: () => Promise<void>
   isSaving: boolean
   isDeleting: boolean
   isLaunching: boolean
-  isCreatingConfig: boolean
 }
 
-/** Save/delete/test-launch/create-config actions for the protocol settings modal. */
+/** Save/delete/test-launch actions for the protocol settings modal. */
 export function useProtocolActions({
   protocolId,
   protocol,
   files,
   onClose,
-  onConfigCreated
+  prepareProtocol
 }: UseProtocolActionsArgs): UseProtocolActionsResult {
   const { t } = useTranslate('desktop')
 
   const { toast } = useToast()
   const queryClient = useQueryClient()
-  const [isCreatingConfig, setIsCreatingConfig] = useState(false)
 
   const updateMutation = useMutation({
     mutationFn: ({
@@ -131,7 +126,7 @@ export function useProtocolActions({
   // any unsaved edits), same as InstallPage's Test button. Lets you try
   // changes before committing to Save Changes.
   const launchMutation = useMutation({
-    mutationFn: () => api.testLaunch(protocol, files),
+    mutationFn: async () => api.testLaunch(await prepareProtocol(), files),
     onSuccess: () => {
       toast({
         title: 'SYSTEM: launch_protocol',
@@ -153,7 +148,7 @@ export function useProtocolActions({
     }
   })
 
-  const handleSave = (): void => {
+  const handleSave = async (): Promise<void> => {
     const filesWithoutIds = files.map((f) => ({
       name: f.name,
       fileName: f.fileName,
@@ -162,14 +157,20 @@ export function useProtocolActions({
       loadOrder: f.loadOrder,
       isRequired: f.isRequired,
       hashValue: f.hashValue,
-      url: f.url || ''
+      url: f.url || '',
+      configTemplate: f.configTemplate
     }))
 
-    updateMutation.mutate({
-      id: protocolId,
-      protocol,
-      files: filesWithoutIds
-    })
+    try {
+      const protocol = await prepareProtocol()
+      updateMutation.mutate({ id: protocolId, protocol, files: filesWithoutIds })
+    } catch (error) {
+      toast({
+        title: t('config.choice.failed', 'Could not prepare configuration'),
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive'
+      })
+    }
   }
 
   const handleDelete = (): void => {
@@ -180,44 +181,12 @@ export function useProtocolActions({
     launchMutation.mutate()
   }
 
-  // Creates the file immediately (same as the screenshot upload), but only
-  // takes effect on the protocol once Save Changes is hit — consistent with
-  // how every other edit in this modal works.
-  const handleCreateFreshConfig = async (): Promise<void> => {
-    const { t } = getTranslate('desktop')
-
-    setIsCreatingConfig(true)
-    try {
-      const result = await api.createBlankConfig(protocolId)
-      onConfigCreated(result)
-      toast({
-        title: 'SYSTEM: config_created',
-        description: t(
-          'library.actions.freshIsolatedConfigCreatedClickSaveChangesToApply',
-          'Fresh isolated config created. Click Save Changes to apply.'
-        )
-      })
-    } catch (error: unknown) {
-      toast({
-        title: 'FATAL: config_create_failed',
-        description: t('library.actions.failedToCreateConfig', 'Failed to create config: {error}', {
-          error: String(error)
-        }),
-        variant: 'destructive'
-      })
-    } finally {
-      setIsCreatingConfig(false)
-    }
-  }
-
   return {
     handleSave,
     handleDelete,
     handleLaunch,
-    handleCreateFreshConfig,
     isSaving: updateMutation.isPending,
     isDeleting: deleteMutation.isPending,
-    isLaunching: launchMutation.isPending,
-    isCreatingConfig
+    isLaunching: launchMutation.isPending
   }
 }

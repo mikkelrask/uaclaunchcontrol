@@ -141,7 +141,8 @@ export function useCatalogEdit({
       category: file.category || '',
       configTemplate: file.configTemplate
         ? {
-            filePath: file.configTemplate.configFile,
+            ...file.configTemplate,
+            filePath: file.configTemplate.originalFileName || file.configTemplate.configFile,
             configFile: file.configTemplate.configFile,
             md5Hash: file.configTemplate.md5Hash
           }
@@ -196,6 +197,9 @@ export function useCatalogEdit({
         configTemplate: editForm.configTemplate
           ? {
               configFile: editForm.configTemplate.configFile,
+              name: editForm.configTemplate.name,
+              originalFileName: editForm.configTemplate.originalFileName,
+              sourcePortFamily: editForm.configTemplate.sourcePortFamily,
               md5Hash: editForm.configTemplate.md5Hash
             }
           : undefined
@@ -279,7 +283,7 @@ export function useCatalogEdit({
         filters: [
           {
             name: t('catalog.editFlow.configFiles', 'Config files'),
-            extensions: ['cfg', 'ini', 'conf']
+            extensions: ['cfg', 'ini', 'conf', 'json']
           }
         ]
       })
@@ -292,6 +296,7 @@ export function useCatalogEdit({
           configTemplate: {
             filePath: configPath,
             configFile: uploadResult.configFile,
+            originalFileName: configPath.split(/[\\/]/).pop(),
             md5Hash: uploadResult.hash
           }
         }))

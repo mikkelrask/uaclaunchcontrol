@@ -221,6 +221,9 @@ export function useCatalogAdd({
           configTemplate: addForm.configTemplate
             ? {
                 configFile: addForm.configTemplate.configFile,
+                name: addForm.configTemplate.name,
+                originalFileName: addForm.configTemplate.originalFileName,
+                sourcePortFamily: addForm.configTemplate.sourcePortFamily,
                 md5Hash: addForm.configTemplate.md5Hash
               }
             : undefined
@@ -548,7 +551,7 @@ export function useCatalogAdd({
         filters: [
           {
             name: t('catalog.addFlow.configFiles', 'Config files'),
-            extensions: ['cfg', 'ini', 'conf']
+            extensions: ['cfg', 'ini', 'conf', 'json']
           }
         ]
       })
@@ -561,6 +564,7 @@ export function useCatalogAdd({
           configTemplate: {
             filePath: configPath,
             configFile: uploadResult.configFile,
+            originalFileName: configPath.split(/[\\/]/).pop(),
             md5Hash: uploadResult.hash
           }
         }))

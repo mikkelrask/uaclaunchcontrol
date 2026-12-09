@@ -223,12 +223,15 @@ export function useJsonDrop({
         log.error(`Failed to parse ${isJson ? 'JSON' : '.bat'}:`, error)
         toast({
           title: isJson ? 'FATAL: import_failed' : 'FATAL: bat_parse_failed',
-          description: isJson
-            ? t(
-                'install.drop.invalidJsonFormatPleaseCheckForErrors',
-                'Invalid JSON format — please check for errors.'
-              )
-            : t('install.drop.failedToParseBatFile', 'Failed to parse .bat file.'),
+          description:
+            error instanceof Error && !(error instanceof SyntaxError)
+              ? error.message
+              : isJson
+                ? t(
+                    'install.drop.invalidJsonFormatPleaseCheckForErrors',
+                    'Invalid JSON format — please check for errors.'
+                  )
+                : t('install.drop.failedToParseBatFile', 'Failed to parse .bat file.'),
           variant: 'destructive'
         })
       }

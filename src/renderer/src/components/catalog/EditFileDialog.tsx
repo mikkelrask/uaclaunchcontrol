@@ -72,10 +72,10 @@ export function EditFileDialog({
             onBrowseConfigFile={onBrowseConfigFile}
             onClearConfigFile={onClearConfigFile}
             configTemplateHelpText={t(
-              'catalog.edit.thisConfigWillSeedNewProtocolsThatIncludeThis',
-              'This config will seed new protocols that include this mod file.'
+              'config.catalog.help',
+              'Offer this as a starting template when creating a protocol. Selecting it creates a private copy. Updating the template does not change existing protocols.'
             )}
-            configTemplatePlaceholder={t('catalog.edit.noConfigLinked', 'No config linked')}
+            configTemplatePlaceholder={t('config.catalog.noTemplate', 'No template attached')}
           />
 
           {selectedFile?.hashValue && (

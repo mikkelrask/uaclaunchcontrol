@@ -1,6 +1,7 @@
 import { getTranslate } from '@/lib/i18n'
 
 import { z } from 'zod'
+import { configChoiceSchema } from '@shared/protocol-config'
 
 const { t } = getTranslate('desktop')
 
@@ -16,5 +17,18 @@ export const formSchema = z.object({
   saveDirectory: z.string().optional(),
   screenshotPath: z.string().optional(),
   launchParameters: z.string().optional(),
-  isolatedConfig: z.boolean().optional()
+  configChoice: configChoiceSchema.optional(),
+  configTemplates: z
+    .array(
+      z.object({
+        configFile: z.string(),
+        md5Hash: z.string(),
+        name: z.string().optional(),
+        originalFileName: z.string().optional(),
+        sourcePortFamily: z
+          .enum(['uzdoom', 'gzdoom', 'zdoom', 'zandronum', 'lzdoom', 'helion', 'other'])
+          .optional()
+      })
+    )
+    .optional()
 })
