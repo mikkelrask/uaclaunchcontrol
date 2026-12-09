@@ -18,6 +18,7 @@ import { wrapRoute } from './wrapRoute'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import { isLanguagePreference } from '@shared/locales'
 import { modFileSelectionSchema, resolveModFileSelection } from '@shared/mod-file-selection'
+import { modFileDeletionSchema } from '@shared/mod-file-deletion'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -508,6 +509,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedFile = await storage.updateModFileInCatalog(id, updates)
       return res.json(updatedFile)
     }, '/api/mod-files/catalog/:id')
+  )
+
+  app.post(
+    '/api/mod-files/catalog/bulk-delete',
+    wrapRoute(async (req, res) => {
+      const request = modFileDeletionSchema.safeParse(req.body)
+      if (!request.success) {
+        return res
+          .status(400)
+          .json({ message: 'Expected mod file IDs and an optional deleteFile boolean' })
+      }
+      return res.json(
+        await storage.deleteModFilesFromCatalog(request.data.fileIds, request.data.deleteFile)
+      )
+    }, '/api/mod-files/catalog/bulk-delete')
   )
 
   // Delete a file from the catalog

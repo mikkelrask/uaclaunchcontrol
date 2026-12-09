@@ -6,7 +6,7 @@ import type {
   ModProtocolConfig,
   AddModFileResult,
   DeleteModFileResult,
-  CatalogFileDeleteOutcome
+  BulkDeleteModFilesResult
 } from '@shared/schema'
 import { debug } from '@shared/debug'
 import { MOD_FILE_CATALOG, IMAGES_DIR, CFGS_DIR, CONFIG_DIR } from './paths'
@@ -629,62 +629,60 @@ async function updateCatalogFile(
   }
 }
 
-export function deleteModFileFromCatalog(
+export async function deleteModFileFromCatalog(
   fileId: number,
-  deleteFile?: boolean
+  deleteFile = false
 ): Promise<DeleteModFileResult> {
-  return mutateCatalog(() => deleteCatalogFile(fileId, deleteFile))
+  const { results } = await deleteModFilesFromCatalog([fileId], deleteFile)
+  if (!results.length) throw new Error(`File with ID ${fileId} not found in catalog`)
+  const { fileOutcome, filePath } = results[0]
+  return { fileOutcome, filePath }
 }
 
-async function deleteCatalogFile(
-  fileId: number,
-  deleteFile?: boolean
-): Promise<DeleteModFileResult> {
-  try {
+/** One queued mutation and one catalogue write, without expanding dependencies. */
+export function deleteModFilesFromCatalog(
+  fileIds: number[],
+  deleteFile = false
+): Promise<BulkDeleteModFilesResult> {
+  return mutateCatalog(async () => {
     const catalog = await getModFileCatalog({ resolveLinked: false })
-    const index = catalog.findIndex((f) => f.id === fileId)
-    if (index === -1) {
-      throw new Error(`File with ID ${fileId} not found in catalog`)
-    }
-
-    const file = catalog[index]
-    let fileOutcome: CatalogFileDeleteOutcome = 'not-requested'
-    let filePath: string | undefined
-
-    if (deleteFile && !file.storage) {
-      if (!file.filePath) {
-        fileOutcome = 'already-absent'
-      } else {
-        // Catalogue paths are `files/<name>.pk3`, relative to the mods dir —
-        // resolving against the process CWD would silently delete nothing.
-        filePath = await resolveModFilePath(file.filePath)
-        if (!(await fs.pathExists(filePath))) {
-          log.warn(`[storage] Nothing to delete, file already absent: ${filePath}`)
-          fileOutcome = 'already-absent'
-        } else {
-          try {
-            await fs.remove(filePath)
-          } catch (err: unknown) {
-            log.warn(`[storage] Failed to delete file from disk: ${filePath}`, err)
-          }
-          if (await fs.pathExists(filePath)) {
-            log.error(`[storage] File still on disk after delete: ${filePath}`)
-            fileOutcome = 'failed'
-          } else {
-            debug(`[storage] Deleted file from disk: ${filePath}`)
-            fileOutcome = 'deleted'
-          }
-        }
+    const byId = new Map(catalog.map((file) => [file.id, file]))
+    const results: BulkDeleteModFilesResult['results'] = []
+    const missingFileIds: number[] = []
+    for (const fileId of new Set(fileIds)) {
+      const file = byId.get(fileId)
+      if (!file) {
+        missingFileIds.push(fileId)
+        continue
       }
+      results.push({ fileId, ...(await deleteCatalogFileOnDisk(file, deleteFile)) })
     }
+    if (results.length) {
+      const removedIds = new Set(results.map((result) => result.fileId))
+      await writeCatalog(catalog.filter((file) => !removedIds.has(file.id)))
+    }
+    return { results, missingFileIds }
+  })
+}
 
-    catalog.splice(index, 1)
-    await writeCatalog(catalog)
-    return { fileOutcome, filePath }
+async function deleteCatalogFileOnDisk(
+  file: IModFile,
+  deleteFile: boolean
+): Promise<DeleteModFileResult> {
+  // Use persisted storage identity, never a renderer-supplied path or availability.
+  // Linked originals remain protected even when their library has been unlinked.
+  if (!deleteFile || file.storage) return { fileOutcome: 'not-requested' }
+  if (!file.filePath) return { fileOutcome: 'already-absent' }
+
+  let filePath: string | undefined
+  try {
+    filePath = await resolveModFilePath(file.filePath)
+    if (!(await fs.pathExists(filePath))) return { fileOutcome: 'already-absent', filePath }
+    await fs.remove(filePath)
+    if (await fs.pathExists(filePath)) return { fileOutcome: 'failed', filePath }
+    return { fileOutcome: 'deleted', filePath }
   } catch (error: unknown) {
-    log.error('Error deleting file from catalog:', error)
-    throw new Error(
-      `Failed to delete file from catalog: ${error instanceof Error ? error.message : String(error)}`
-    )
+    log.warn(`Failed to delete catalogue file from disk: ${filePath || file.filePath}`, error)
+    return { fileOutcome: 'failed', filePath }
   }
 }

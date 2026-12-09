@@ -144,6 +144,12 @@ export interface DeleteModFileResult {
   filePath?: string
 }
 
+/** Each selected catalogue entry is processed once; missing entries are reported separately. */
+export interface BulkDeleteModFilesResult {
+  results: (DeleteModFileResult & { fileId: number })[]
+  missingFileIds: number[]
+}
+
 export interface IDoomVersion {
   id: string
   name: string
