@@ -177,6 +177,7 @@ const missing = {
 }
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
+let failNextCatalogImport = false
 let failNextSelection = false
 let delayNextSelection = 0
 let nextPickerResult = { canceled: true, filePaths: [] }
@@ -338,7 +339,11 @@ app.whenReady().then(async () => {
         const data = await request.json()
         if (!data.hashValue) data.hashValue = 'disk-archive'
         writes.push({ path: url.pathname, data })
-        result = storeImportedFile(data)
+        if (failNextCatalogImport) {
+          failNextCatalogImport = false
+          status = 500
+          result = { message: 'Fixture import failure' }
+        } else result = storeImportedFile(data)
       } else if (url.pathname === '/api/mod-files/archive-import') {
         const data = await request.json()
         writes.push({ path: url.pathname, data })
@@ -1073,6 +1078,154 @@ app.whenReady().then(async () => {
       hud.name
     )
 
+    // Catalogue imports offer a separate, explicit handoff using only that import.
+    catalog = [base, addon, hud]
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      `!!document.querySelector('[role="tab"][value="files"]') || [...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="4"]')`)
+    const offer = '[data-testid="post-import-protocol-offer"]'
+    const browseCatalog = async (filePath) => {
+      nextPickerResult = { canceled: false, filePaths: [filePath] }
+      await click(`${modCatalog} .border-dashed`)
+    }
+    const protocolWrites = () => writes.filter((write) => write.path === '/api/protocols').length
+    const savedBeforeOffer = protocolWrites()
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+
+    await click(`${modCatalog} [data-row-id="4"] [role="checkbox"]`)
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await fill(`${fileDialog} #add-name`, 'Post-import mod')
+    await fill(`${fileDialog} #add-version`, '4.2')
+    failNextCatalogImport = true
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(`document.body.textContent.includes('Fixture import failure')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!document.querySelector('${fileDialog}') && !!document.querySelector('${offer}')`
+    )
+    const imported = catalog.find((file) => file.hashValue === 'disk-plain')
+    assert.equal(
+      await evaluate(`document.querySelector('${offer}').textContent.includes('Post-import mod')`),
+      true
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${offer}').textContent.includes('Minimal HUD')`),
+      false
+    )
+    assert.equal(protocolWrites(), savedBeforeOffer, 'Import saved a protocol without confirmation')
+    await dismissToasts()
+    await capture('post-import-single')
+    // Dismissal leaves the catalogue intact; reusing the file can offer it again.
+    await click(`${offer} button[aria-label="Dismiss protocol offer"]`)
+    await waitFor(`!document.querySelector('${offer}')`)
+    const countBeforeDuplicate = catalog.length
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!document.querySelector('${fileDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(catalog.length, countBeforeDuplicate)
+    failNextSelection = true
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.body.textContent.includes('Could not prepare protocol')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), true)
+    await waitFor(`!document.querySelector('${offer} button').disabled`)
+    const requestsBeforeOffer = selections.length
+    delayNextSelection = 350
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.querySelector('${offer}').getAttribute('aria-busy') === 'true'`)
+    await evaluate(`document.querySelector('${offer} button').click()`)
+    await waitFor(`document.querySelectorAll('${rows}').length === 1`)
+    assert.equal(selections.length, requestsBeforeOffer + 1, 'Offer submitted duplicate handoffs')
+    assert.deepEqual(selections.at(-1), [imported.id])
+    assert.equal(
+      await evaluate(`document.querySelector('${rows} [data-mod-name]').textContent.trim()`),
+      'Post-import mod'
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${rows}').textContent.includes('(4.2)')`),
+      true
+    )
+    assert.equal(protocolWrites(), savedBeforeOffer, 'Accepting the offer saved a protocol')
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog}')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+
+    // A typed archive path replaces the ordinary dialog and offers all imported files.
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await fill(`${fileDialog} #add-file-select`, '/fixture/post-pack.zip')
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!!document.querySelector('${archiveDialog}') && !document.querySelector('${fileDialog}')`
+    )
+    await click(`${archiveDialog} button`, 'Import 2 files')
+    await waitFor(
+      `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(await evaluate(`document.querySelectorAll('${offer} li').length`), 2)
+    await dismissToasts()
+    window.setSize(1000, 720)
+    await waitFor('innerHeight === 720')
+    await capture('post-import-archive')
+    assert.equal(
+      await evaluate(`(() => {
+      const card = document.querySelector('${offer}')
+      return card.scrollWidth <= card.clientWidth && [...card.querySelectorAll('button')].every(button => {
+        const rect = button.getBoundingClientRect()
+        const bounds = card.getBoundingClientRect()
+        return rect.left >= bounds.left && rect.right <= bounds.right
+      })
+    })()`),
+      true,
+      'Post-import controls overflow their card'
+    )
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+    assert.deepEqual(
+      selections.at(-1),
+      catalog
+        .filter((file) => ['disk-map', 'disk-music'].includes(file.hashValue))
+        .map((file) => file.id)
+    )
+    assert.deepEqual(
+      await evaluate(
+        `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+      ),
+      ['Disk map', 'Disk music']
+    )
+
+    // Import-as-is offers the archive itself, rather than its extracted contents.
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog}')`)
+    await browseCatalog('/fixture/as-is.zip')
+    await waitFor(`!!document.querySelector('${archiveDialog}')`)
+    await click(`${archiveDialog} input[type="checkbox"]`)
+    await click(`${archiveDialog} button`, 'Import as-is.zip')
+    await waitFor(
+      `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(await evaluate(`document.querySelectorAll('${offer} li').length`), 1)
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.querySelectorAll('${rows}').length === 1`)
+    const asIs = catalog.find((file) => file.hashValue === 'disk-archive')
+    assert.deepEqual(selections.at(-1), [asIs.id])
+    assert.equal(protocolWrites(), savedBeforeOffer)
+    window.setSize(1280, 900)
+    await waitFor('innerHeight === 900')
+
     catalog = []
     await window.loadFile(renderer)
     await evaluate("location.hash = '/install'")
@@ -1089,7 +1242,7 @@ app.whenReady().then(async () => {
     )
     assert.equal(errors.length, 0)
     console.log(
-      'Protocol file flow smoke passed: bulk selection across categories/pages/search, a 294-file collection, catalogue-to-protocol handoff, dependency and metadata preservation, stale-selection recovery and retry, shared imports, hash-checked location, and saving without catalogue edits.'
+      'Protocol file flow smoke passed: bulk selection across categories/pages/search, a 294-file collection, catalogue-to-protocol handoff, dependency and metadata preservation, stale-selection recovery and retry, shared imports, hash-checked location, post-import offers for single files and archives, cancellation and dismissal, duplicate-import reuse, failed-handoff retry, and saving without catalogue edits.'
     )
     if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
     clearTimeout(deadline)
