@@ -804,5 +804,6 @@
   "catalog.delete.removing": "Removing…",
   "catalog.postImport.title": "Create a protocol?",
   "catalog.postImport.description": "Use {count, plural, one {this mod file} other {these # mod files}} in a new protocol. Review its settings before saving.",
-  "catalog.postImport.dismiss": "Dismiss protocol offer"
+  "catalog.postImport.dismiss": "Dismiss protocol offer",
+  "catalog.notification.tryAgain": "Check that the imported files are still in your catalog, then try again from Notifications."
 }

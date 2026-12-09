@@ -18,6 +18,7 @@ export type NotificationAction =
   | { kind: 'view-crash-log'; payload: CrashLogActionPayload }
   | { kind: 'view-update' }
   | { kind: 'restart-update' }
+  | { kind: 'create-protocol'; payload: { fileIds: number[] } }
 
 export interface INotification {
   id: string
@@ -85,7 +86,8 @@ export function recordNotification(input: {
   if (!title && !description) return
 
   const variant = input.variant ?? 'default'
-  if (!shouldRecord(title, variant)) return
+  // Import actions must remain usable after the success toast expires.
+  if (input.action?.kind !== 'create-protocol' && !shouldRecord(title, variant)) return
 
   notifications = [
     {
