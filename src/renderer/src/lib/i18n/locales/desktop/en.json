@@ -801,5 +801,8 @@
   "catalog.delete.linkedOriginalsSafe": "{count, plural, one {# linked library original will be left untouched, including when disk deletion is selected.} other {# linked library originals will be left untouched, including when disk deletion is selected.}}",
   "catalog.delete.alsoDeleteManagedFiles": "Also delete {count, plural, one {# managed file} other {# managed files}} from disk",
   "catalog.delete.diskWarning": "Disk deletion is permanent. Protocols using these files may no longer launch.",
-  "catalog.delete.removing": "Removing…"
+  "catalog.delete.removing": "Removing…",
+  "catalog.postImport.title": "Create a protocol?",
+  "catalog.postImport.description": "Use {count, plural, one {this mod file} other {these # mod files}} in a new protocol. Review its settings before saving.",
+  "catalog.postImport.dismiss": "Dismiss protocol offer"
 }

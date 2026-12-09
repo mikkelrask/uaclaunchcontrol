@@ -33,6 +33,7 @@ import { EditFileDialog } from '@/components/catalog/EditFileDialog'
 import { DeleteConfirmDialog } from '@/components/catalog/DeleteConfirmDialog'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { setPendingProtocolFiles } from '@/lib/install/pendingProtocolFiles'
+import { PostImportProtocolOffer } from '@/components/catalog/PostImportProtocolOffer'
 
 import { createLogger } from '@shared/logger'
 
@@ -106,6 +107,10 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   })
 
   const availableRequiredFiles = catalogFiles.filter((f) => !f.sidecarOnly && f.hashValue)
+  const [importedFiles, setImportedFiles] = useState<IModFile[]>([])
+  const handleImported = (completed: IModFile[]): void => {
+    setImportedFiles([...new Map(completed.map((file) => [file.id, file])).values()])
+  }
 
   const {
     isArchiveModalOpen,
@@ -114,7 +119,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     archiveFilePath,
     tryArchiveImport,
     handleArchiveImportComplete
-  } = useFileImport({ onChange })
+  } = useFileImport({ onChange, onImported: handleImported })
 
   const {
     addForm,
@@ -130,7 +135,17 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     handleBrowseConfigFile,
     handleClearConfigFile,
     resetLookupState
-  } = useCatalogAdd({ onChange, catalogFiles, availableRequiredFiles, tryArchiveImport })
+  } = useCatalogAdd({
+    onChange,
+    onImported: handleImported,
+    catalogFiles,
+    availableRequiredFiles,
+    tryArchiveImport
+  })
+
+  useEffect(() => {
+    if (isArchiveModalOpen) setIsAddModalOpen(false)
+  }, [isArchiveModalOpen, setIsAddModalOpen])
 
   const {
     editForm,
@@ -166,14 +181,15 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     }
   }, [])
 
-  const handleCreateProtocol = async (): Promise<void> => {
-    if (preparingProtocol.current || deleting.current || selectedIds.length === 0) return
+  const handleCreateProtocol = async (fileIds = selectedIds.map(Number)): Promise<void> => {
+    if (preparingProtocol.current || deleting.current || fileIds.length === 0) return
     preparingProtocol.current = true
     setIsPreparingProtocol(true)
     try {
-      const selection = await api.resolveModFileSelection(selectedIds.map(Number))
+      const selection = await api.resolveModFileSelection(fileIds)
       if (!mounted.current) return
       setSelectedIds([])
+      setImportedFiles([])
       setPendingProtocolFiles(selection)
     } catch (error: unknown) {
       if (!mounted.current) return
@@ -196,6 +212,10 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   useEffect(() => {
     setSelectedIds((current) => {
       const available = current.filter((id) => files.some((file) => String(file.id) === id))
+      return available.length === current.length ? current : available
+    })
+    setImportedFiles((current) => {
+      const available = current.filter((file) => files.some((entry) => entry.id === file.id))
       return available.length === current.length ? current : available
     })
   }, [files])
@@ -418,7 +438,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
 
   return (
     <div className="space-y-4" data-testid="mod-file-catalog">
-      <LocalLibraries catalog={catalogFiles} onChange={onChange} />
+      <LocalLibraries catalog={catalogFiles} onChange={onChange} onImported={handleImported} />
       <div
         onClick={handleBrowseFile}
         onDragOver={handleFileDragOver}
@@ -440,6 +460,13 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
           </span>
         </div>
       </div>
+
+      <PostImportProtocolOffer
+        files={importedFiles}
+        busy={isPreparingProtocol || isDeleting}
+        onCreate={() => void handleCreateProtocol(importedFiles.map((file) => file.id))}
+        onDismiss={() => setImportedFiles([])}
+      />
 
       <div
         className="flex flex-wrap items-center justify-between gap-3"

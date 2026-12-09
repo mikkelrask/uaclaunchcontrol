@@ -20,9 +20,10 @@ import {
 interface Props {
   catalog: IModFile[]
   onChange: (files: IModFile[]) => void
+  onImported?: (files: IModFile[]) => void
 }
 
-export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement {
+export function LocalLibraries({ catalog, onChange, onImported }: Props): React.ReactElement {
   const { t } = useTranslate('desktop')
   const queryClient = useQueryClient()
   const {
@@ -174,7 +175,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
     setBusy(true)
     setError('')
     try {
-      await api.importLibrarySelection(
+      const imported = await api.importLibrarySelection(
         scan.id,
         selected,
         scan.files.some(
@@ -183,6 +184,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
         )
       )
       await refresh()
+      if (mounted.current) onImported?.(imported)
       scanId.current = null
       setOpen(false)
       setScan(null)
