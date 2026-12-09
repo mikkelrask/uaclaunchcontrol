@@ -470,7 +470,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     wrapRoute(async (req, res) => {
       debug('POST /api/mod-files/catalog received with body:', req.body)
 
-      const fileData = req.body
+      const { trashOriginal, ...fileData } = req.body || {}
+      if (trashOriginal !== undefined && typeof trashOriginal !== 'boolean') {
+        return res.status(400).json({ message: 'trashOriginal must be a boolean' })
+      }
 
       // Basic validation
       if (!fileData || !fileData.filePath) {
@@ -479,7 +482,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       debug('Adding file to catalog:', fileData)
-      const result = await storage.addModFileToCatalog(fileData)
+      const result = await storage.addModFileToCatalog(fileData, trashOriginal === true)
       debug('File added to catalog successfully:', result)
 
       return res.status(201).json(result)
@@ -556,11 +559,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post(
     '/api/mod-files/archive-import',
     wrapRoute(async (req, res) => {
-      const { tempDir, filesToImport } = req.body
+      const { tempDir, filesToImport, trashOriginal } = req.body
+      if (trashOriginal !== undefined && typeof trashOriginal !== 'boolean') {
+        return res.status(400).json({ message: 'trashOriginal must be a boolean' })
+      }
       if (!tempDir || !Array.isArray(filesToImport)) {
         return res.status(400).json({ message: 'Missing tempDir or filesToImport' })
       }
-      const result = await storage.importArchiveFiles(tempDir, filesToImport)
+      const result =
+        trashOriginal === undefined
+          ? await storage.importArchiveFiles(tempDir, filesToImport)
+          : await storage.importArchiveFilesWithCleanup(tempDir, filesToImport, trashOriginal)
       return res.json(result)
     }, '/api/mod-files/archive-import')
   )

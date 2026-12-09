@@ -66,7 +66,7 @@ export {
 } from './protocols'
 
 // Archive I/O
-export { scanArchiveFile, importArchiveFiles } from './archive-io'
+export { scanArchiveFile, importArchiveFiles, importArchiveFilesWithCleanup } from './archive-io'
 export type { IArchiveScanResult, IArchiveImportFile } from './archive-io'
 
 // Linked local libraries

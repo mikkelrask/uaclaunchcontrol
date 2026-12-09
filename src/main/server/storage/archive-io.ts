@@ -6,13 +6,24 @@ import fs from 'fs-extra'
 import path from 'path'
 import os from 'os'
 import { open, type Entry, type ZipFile } from 'yauzl'
-import type { IModFile } from '@shared/schema'
+import type { IModFile, ArchiveImportResult } from '@shared/schema'
 import { getArchiveExtension } from '@shared/archive'
 import { resolvePath, computeFileHash } from './core'
 import { copyToModFolder, type ManagedModCopy } from './mod-file-copy'
 import { getModFileCatalog } from './mod-catalog'
 import { resolveLinkedFile } from './library-paths'
 import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
+import { sourceStamp, trashImportSource, type SourceStamp } from './import-cleanup'
+
+const scannedSources = new Map<
+  string,
+  {
+    path: string
+    stamp?: SourceStamp
+    supportedPaths: string[]
+    complete: boolean
+  }
+>()
 
 interface BatParseResult {
   sourcePortFamily?: string
@@ -459,10 +470,25 @@ export async function sevenZipAndScan(archiveFilePath: string): Promise<IArchive
  */
 export async function scanArchiveFile(archiveFilePath: string): Promise<IArchiveScanResult> {
   const ext = getArchiveExtension(archiveFilePath)
-  if (ext === 'zip') return unzipAndScan(archiveFilePath)
-  if (ext === 'rar') return unrarAndScan(archiveFilePath)
-  if (ext === '7z') return sevenZipAndScan(archiveFilePath)
-  throw new Error(`Unsupported archive type: ${path.basename(archiveFilePath)}`)
+  const source = path.resolve(resolvePath(archiveFilePath))
+  const stamp = await sourceStamp(source).catch(() => undefined)
+  const scan =
+    ext === 'zip'
+      ? await unzipAndScan(source)
+      : ext === 'rar'
+        ? await unrarAndScan(source)
+        : ext === '7z'
+          ? await sevenZipAndScan(source)
+          : null
+  if (!scan) throw new Error(`Unsupported archive type: ${path.basename(archiveFilePath)}`)
+  if (scannedSources.size >= 128) scannedSources.delete(scannedSources.keys().next().value!)
+  scannedSources.set(path.resolve(scan.tempDir), {
+    path: source,
+    stamp,
+    supportedPaths: scan.supported.map((file) => path.resolve(file.tempPath)),
+    complete: scan.supported.length > 0 && scan.skipped.length === 0 && !scan.batFiles
+  })
+  return scan
 }
 
 export interface IArchiveImportFile {
@@ -479,7 +505,34 @@ export function importArchiveFiles(
   tempDir: string,
   filesToImport: IArchiveImportFile[]
 ): Promise<IModFile[]> {
-  return mutateCatalog(() => importArchiveFilesLocked(tempDir, filesToImport))
+  return importArchiveFilesWithCleanup(tempDir, filesToImport).then((result) => result.files)
+}
+
+export function importArchiveFilesWithCleanup(
+  tempDir: string,
+  filesToImport: IArchiveImportFile[],
+  trashOriginal = false
+): Promise<ArchiveImportResult> {
+  return mutateCatalog(async () => {
+    const scan = scannedSources.get(path.resolve(tempDir))
+    scannedSources.delete(path.resolve(tempDir))
+    const selected = new Set(filesToImport.map((file) => path.resolve(file.tempPath)))
+    const complete =
+      scan?.complete &&
+      selected.size === scan.supportedPaths.length &&
+      scan.supportedPaths.every((file) => selected.has(file))
+    const files = await importArchiveFilesLocked(tempDir, filesToImport)
+    if (!trashOriginal) return { files }
+    if (!scan?.stamp) return { files, sourceCleanup: { outcome: 'kept', reason: 'unverified' } }
+    if (!complete) return { files, sourceCleanup: { outcome: 'kept', reason: 'partial-import' } }
+    const sourceCleanup = await trashImportSource(
+      scan.path,
+      files,
+      await getModFileCatalog({ resolveLinked: false }),
+      scan.stamp
+    )
+    return { files, sourceCleanup }
+  })
 }
 
 async function importArchiveFilesLocked(
