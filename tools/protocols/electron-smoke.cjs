@@ -425,6 +425,74 @@ app.whenReady().then(async () => {
     })
     window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
     await window.loadFile(renderer)
+    if (process.env.UAC_NOTIFICATION_LAYOUT_SMOKE === '1') {
+      await evaluate("location.hash = '/install'")
+      await waitFor(
+        `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+      )
+      await click('[role="tab"]', 'Mod Files')
+      nextPickerResult = { canceled: false, filePaths: ['/fixture/lights.pk3'] }
+      await click(`${modCatalog} .border-dashed`)
+      await waitFor(`!!document.querySelector('[data-testid="mod-file-import-dialog"]')`)
+      await click('[data-testid="mod-file-import-dialog"] button', 'Add to Catalog')
+      const notice =
+        'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
+      await waitFor(
+        `!document.querySelector('[data-testid="mod-file-import-dialog"]') && !!document.querySelector('${notice}')`
+      )
+      for (const [width, height, zoom] of [
+        [1280, 900, 1],
+        [820, 680, 1.25]
+      ]) {
+        window.setContentSize(width, height)
+        window.webContents.setZoomFactor(zoom)
+        await waitFor(`innerWidth === ${width / zoom} && innerHeight === ${height / zoom}`)
+        await capture(`import-notification-${width}-${zoom}`)
+        const layout = await evaluate(`(() => {
+          const notice = document.querySelector('${notice}')
+          const action = notice.querySelector('[data-testid="create-protocol-notification"]')
+          const text = notice.firstElementChild
+          const title = text.firstElementChild
+          const description = text.lastElementChild
+          const rect = notice.getBoundingClientRect()
+          const range = document.createRange()
+          range.selectNodeContents(title)
+          return {
+            actionBelowText: action.getBoundingClientRect().top >= description.getBoundingClientRect().bottom + 8,
+            titleText: title.textContent,
+            titleLines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size,
+            fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+            noOverflow: notice.scrollWidth <= notice.clientWidth,
+            textWidth: text.getBoundingClientRect().width,
+            toastWidth: rect.width
+          }
+        })()`)
+        assert.equal(
+          layout.actionBelowText,
+          true,
+          'Protocol action should sit below the full-width message'
+        )
+        assert.equal(
+          layout.titleText,
+          'SYSTEM: add_success',
+          'The standard notification title was changed'
+        )
+        assert.equal(layout.titleLines, 1, 'The notification title is squeezed onto multiple lines')
+        assert.equal(
+          layout.fits && layout.noOverflow,
+          true,
+          'Import notification leaves the viewport or overflows'
+        )
+        assert(
+          layout.textWidth > layout.toastWidth * 0.75,
+          'Message is squeezed into a narrow column'
+        )
+      }
+      console.log('Import notification layout passed at normal size and 125% zoom.')
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
     const checkRegistryNotifications = async () => {
       catalog = [base, addon]
       const writesBefore = writes.filter((write) => write.path === '/api/protocols').length
@@ -1229,6 +1297,14 @@ app.whenReady().then(async () => {
       false
     )
     assert.equal(protocolWrites(), savedBeforeOffer, 'Import saved a protocol without confirmation')
+    assert.equal(
+      await evaluate(`(() => {
+      const notice = document.querySelector('${offer}')
+      return notice.querySelector('[data-testid="create-protocol-notification"]').getBoundingClientRect().top >= notice.firstElementChild.getBoundingClientRect().bottom + 8
+    })()`),
+      true,
+      'Import action squeezes the success message instead of sitting below it'
+    )
     await capture('post-import-single-notification')
     // Dismissal leaves the catalogue intact; reusing the file can offer it again.
     await click(`${offer} [toast-close]`)
