@@ -465,7 +465,9 @@ app.whenReady().then(async () => {
     )
     assert.equal(libraries.length, 0)
     assert.equal(
-      await evaluate(`!!document.querySelector('[data-testid="post-import-protocol-offer"]')`),
+      await evaluate(
+        `!!document.querySelector('li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])')`
+      ),
       false
     )
     await click('[data-testid="import-library"]')
@@ -474,8 +476,15 @@ app.whenReady().then(async () => {
     )
     assert.equal(catalog.length, 3)
     assert.equal(catalog.filter((file) => file.storage).length, 2)
-    const protocolOffer = '[data-testid="post-import-protocol-offer"]'
-    await waitFor(`document.querySelectorAll('${protocolOffer} li').length === 2`)
+    const protocolOffer =
+      'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
+    await waitFor(`!!document.querySelector('${protocolOffer}')`)
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      2
+    )
     assert.equal(
       writes.some((write) => write.path === '/api/protocols'),
       false

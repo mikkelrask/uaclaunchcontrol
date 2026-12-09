@@ -425,6 +425,105 @@ app.whenReady().then(async () => {
     })
     window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
     await window.loadFile(renderer)
+    const checkRegistryNotifications = async () => {
+      catalog = [base, addon]
+      const writesBefore = writes.filter((write) => write.path === '/api/protocols').length
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-mod',
+        filePath: '/fixture/Flashlight.pk3',
+        catalogEntry: addon
+      })
+      const card = '[data-testid="mod-download-card"]'
+      await waitFor(`document.querySelector('${card}')?.textContent.includes('Download complete')`)
+      await waitFor(
+        `!!document.querySelector('${card} button:not([aria-label])')`,
+        'Registry mod success notification offers Create Protocol'
+      )
+      await capture('registry-mod-success-notification')
+      await click(`${card} button`, 'Create Protocol')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(selections.at(-1), [addon.id])
+      assert.deepEqual(
+        await evaluate(
+          `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+        ),
+        [base.name, addon.name]
+      )
+
+      // A completed registry notification is replayable after the toast and renderer are gone.
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      await click('button[aria-label="Notifications"]')
+      await waitFor(`!!document.querySelector('[data-testid="notification-history"]')`)
+      await capture('registry-mod-notification-history')
+      await click('[data-testid="notification-history"] button', 'Create Protocol')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(selections.at(-1), [addon.id])
+
+      // Already-catalogued downloads offer the saved entry as well.
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-existing',
+        filePath: '',
+        catalogEntry: addon,
+        alreadyInCatalog: true
+      })
+      await waitFor(`document.querySelector('${card}')?.textContent.includes('Already in catalog')`)
+      const count = selections.length
+      await click(`${card} button`, 'Create Protocol')
+      await waitFor(`!document.querySelector('${card}')`)
+      assert.equal(selections.length, count + 1)
+
+      // Downloaded archives offer extracted records only after import succeeds.
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-archive',
+        filePath: '/fixture/registry-pack.zip',
+        registry: { name: 'Registry pack', version: '1.0' }
+      })
+      const archive = '[data-testid="archive-import-dialog"]'
+      await waitFor(`!!document.querySelector('${archive}')`)
+      assert.equal(
+        await evaluate(`!!document.querySelector('[data-testid="create-protocol-notification"]')`),
+        false
+      )
+      await click(`${archive} button`, 'Import 2 files')
+      await waitFor(
+        `!document.querySelector('${archive}') && !!document.querySelector('[data-testid="create-protocol-notification"]')`
+      )
+      await capture('registry-archive-import-notification')
+      await click('[data-testid="create-protocol-notification"]')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(
+        selections.at(-1),
+        catalog
+          .filter((file) => ['disk-map', 'disk-music'].includes(file.hashValue))
+          .map((file) => file.id)
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('[data-testid="protocol-file-list"]').textContent.includes('Registry pack')`
+        ),
+        true
+      )
+      assert.equal(writes.filter((write) => write.path === '/api/protocols').length, writesBefore)
+      console.log(
+        'Registry notification checks passed: direct mods, existing entries, downloaded archives, and replay after reload.'
+      )
+    }
+    if (process.env.UAC_REGISTRY_IMPORT_SMOKE === '1') {
+      await checkRegistryNotifications()
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
     await evaluate("location.hash = '/install'")
     await waitFor(
       "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
@@ -1087,7 +1186,8 @@ app.whenReady().then(async () => {
     )
     await click('[role="tab"]', 'Mod Files')
     await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="4"]')`)
-    const offer = '[data-testid="post-import-protocol-offer"]'
+    const offer =
+      'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
     const browseCatalog = async (filePath) => {
       nextPickerResult = { canceled: false, filePaths: [filePath] }
       await click(`${modCatalog} .border-dashed`)
@@ -1116,6 +1216,11 @@ app.whenReady().then(async () => {
     )
     const imported = catalog.find((file) => file.hashValue === 'disk-plain')
     assert.equal(
+      await evaluate(`!!document.querySelector('[data-testid="post-import-protocol-offer"]')`),
+      false,
+      'The separate post-import card is still rendered'
+    )
+    assert.equal(
       await evaluate(`document.querySelector('${offer}').textContent.includes('Post-import mod')`),
       true
     )
@@ -1124,10 +1229,9 @@ app.whenReady().then(async () => {
       false
     )
     assert.equal(protocolWrites(), savedBeforeOffer, 'Import saved a protocol without confirmation')
-    await dismissToasts()
-    await capture('post-import-single')
+    await capture('post-import-single-notification')
     // Dismissal leaves the catalogue intact; reusing the file can offer it again.
-    await click(`${offer} button[aria-label="Dismiss protocol offer"]`)
+    await click(`${offer} [toast-close]`)
     await waitFor(`!document.querySelector('${offer}')`)
     const countBeforeDuplicate = catalog.length
     await browseCatalog('/fixture/plain.pk3')
@@ -1140,13 +1244,12 @@ app.whenReady().then(async () => {
     failNextSelection = true
     await click(`${offer} button`, 'Create Protocol')
     await waitFor(`document.body.textContent.includes('Could not prepare protocol')`)
-    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), true)
-    await waitFor(`!document.querySelector('${offer} button').disabled`)
+    await waitFor(`!document.querySelector('${offer}')`)
+    // The failed action can be retried from notification history after the toast closes.
     const requestsBeforeOffer = selections.length
-    delayNextSelection = 350
-    await click(`${offer} button`, 'Create Protocol')
-    await waitFor(`document.querySelector('${offer}').getAttribute('aria-busy') === 'true'`)
-    await evaluate(`document.querySelector('${offer} button').click()`)
+    await click('button[aria-label="Notifications"]')
+    await waitFor(`!!document.querySelector('[data-testid="notification-history"]')`)
+    await click('[data-testid="notification-history"] button', 'Create Protocol')
     await waitFor(`document.querySelectorAll('${rows}').length === 1`)
     assert.equal(selections.length, requestsBeforeOffer + 1, 'Offer submitted duplicate handoffs')
     assert.deepEqual(selections.at(-1), [imported.id])
@@ -1175,11 +1278,15 @@ app.whenReady().then(async () => {
     await waitFor(
       `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
     )
-    assert.equal(await evaluate(`document.querySelectorAll('${offer} li').length`), 2)
-    await dismissToasts()
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      2
+    )
     window.setSize(1000, 720)
     await waitFor('innerHeight === 720')
-    await capture('post-import-archive')
+    await capture('post-import-archive-notification')
     assert.equal(
       await evaluate(`(() => {
       const card = document.querySelector('${offer}')
@@ -1217,7 +1324,12 @@ app.whenReady().then(async () => {
     await waitFor(
       `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
     )
-    assert.equal(await evaluate(`document.querySelectorAll('${offer} li').length`), 1)
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      1
+    )
     await click(`${offer} button`, 'Create Protocol')
     await waitFor(`document.querySelectorAll('${rows}').length === 1`)
     const asIs = catalog.find((file) => file.hashValue === 'disk-archive')
@@ -1225,6 +1337,8 @@ app.whenReady().then(async () => {
     assert.equal(protocolWrites(), savedBeforeOffer)
     window.setSize(1280, 900)
     await waitFor('innerHeight === 900')
+
+    await checkRegistryNotifications()
 
     catalog = []
     await window.loadFile(renderer)
