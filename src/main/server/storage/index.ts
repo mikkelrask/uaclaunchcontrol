@@ -38,6 +38,7 @@ export {
   addModFileToCatalog,
   updateModFileInCatalog,
   deleteModFileFromCatalog,
+  deleteModFilesFromCatalog,
   moveFile,
   moveToModFolder,
   importWadFile,

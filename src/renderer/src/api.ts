@@ -11,7 +11,8 @@ import {
   IPlayerData,
   IPlayerStats,
   AddModFileResult,
-  DeleteModFileResult
+  DeleteModFileResult,
+  BulkDeleteModFilesResult
 } from '@shared/schema'
 import { createLogger } from '@shared/logger'
 import type { ModFileSelectionResult } from '@shared/mod-file-selection'
@@ -382,6 +383,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' }
     })
     return handleApiResponse<DeleteModFileResult>(response)
+  },
+
+  bulkDeleteFromCatalog: async (
+    fileIds: number[],
+    deleteFile = false
+  ): Promise<BulkDeleteModFilesResult> => {
+    const response = await fetch(`${API_BASE}/api/mod-files/catalog/bulk-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds, deleteFile })
+    })
+    return handleApiResponse<BulkDeleteModFilesResult>(response)
   },
 
   // Protocol operations

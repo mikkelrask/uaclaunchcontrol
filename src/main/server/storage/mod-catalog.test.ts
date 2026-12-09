@@ -146,3 +146,106 @@ describe('deleteModFileFromCatalog', () => {
     expect((await storage.getModFileCatalog()).some((f) => f.id === file.id)).toBe(false)
   })
 })
+
+describe('deleteModFilesFromCatalog', () => {
+  async function addFile(name: string) {
+    return (
+      await storage.addModFileToCatalog({
+        name,
+        filePath: await writeSource(`${name}.pk3`, name),
+        fileType: 'PK3'
+      })
+    ).file
+  }
+
+  it('defaults to catalogue removal, deduplicates IDs and leaves unselected dependencies intact', async () => {
+    const first = await addFile('bulk-default-first')
+    const second = await addFile('bulk-default-second')
+    const dependency = await addFile('bulk-unselected-dependency')
+    await storage.updateModFileInCatalog(first.id, {
+      loadOrder: { [dependency.hashValue!]: 1, [first.hashValue!]: 2 }
+    })
+
+    const result = await storage.deleteModFilesFromCatalog([first.id, second.id, first.id, 123])
+
+    expect(result).toEqual({
+      results: [
+        { fileId: first.id, fileOutcome: 'not-requested' },
+        { fileId: second.id, fileOutcome: 'not-requested' }
+      ],
+      missingFileIds: [123]
+    })
+    const catalog = await storage.getModFileCatalog()
+    expect(catalog.some((file) => file.id === first.id || file.id === second.id)).toBe(false)
+    expect(catalog.some((file) => file.id === dependency.id)).toBe(true)
+    for (const file of [first, second, dependency]) {
+      expect(await fs.pathExists(path.join(MODS_DIR, file.filePath!))).toBe(true)
+    }
+  })
+
+  it('deletes managed files but protects every linked original, including orphaned library entries', async () => {
+    const managed = await addFile('bulk-managed')
+    const linkedPath = await writeSource('bulk-linked.wad', 'linked original')
+    const catalogPath = path.join(HOME, '.config/uac/modFileCatalogue.json')
+    const catalog = await fs.readJSON(catalogPath)
+    const linked = {
+      id: 9876,
+      name: 'Linked',
+      filePath: linkedPath,
+      storage: { libraryId: 'unlinked-library', relativePath: 'bulk-linked.wad' }
+    }
+    await fs.writeJSON(catalogPath, [...catalog, linked])
+
+    const result = await storage.deleteModFilesFromCatalog([managed.id, linked.id], true)
+
+    expect(result.results.map((entry) => entry.fileOutcome)).toEqual(['deleted', 'not-requested'])
+    expect(await fs.pathExists(path.join(MODS_DIR, managed.filePath!))).toBe(false)
+    expect(await fs.readFile(linkedPath, 'utf8')).toBe('linked original')
+    expect((await storage.getModFileCatalog()).some((file) => file.id === linked.id)).toBe(false)
+  })
+
+  it('continues after a disk failure and reports already absent files', async () => {
+    const locked = await addFile('bulk-locked')
+    const missing = await addFile('bulk-missing')
+    const removed = await addFile('bulk-removed')
+    await fs.remove(path.join(MODS_DIR, missing.filePath!))
+    const remove = fs.remove.bind(fs)
+    const failure = vi.spyOn(fs, 'remove').mockImplementation(async (filePath) => {
+      if (filePath === path.join(MODS_DIR, locked.filePath!)) throw new Error('File is locked')
+      return remove(filePath)
+    })
+    try {
+      const result = await storage.deleteModFilesFromCatalog(
+        [locked.id, missing.id, removed.id],
+        true
+      )
+      expect(result.results.map((entry) => entry.fileOutcome)).toEqual([
+        'failed',
+        'already-absent',
+        'deleted'
+      ])
+      expect(await fs.pathExists(path.join(MODS_DIR, locked.filePath!))).toBe(true)
+      expect(await fs.pathExists(path.join(MODS_DIR, removed.filePath!))).toBe(false)
+      expect(
+        (await storage.getModFileCatalog()).some((file) =>
+          [locked.id, missing.id, removed.id].includes(file.id)
+        )
+      ).toBe(false)
+    } finally {
+      failure.mockRestore()
+    }
+  })
+
+  it('serializes overlapping batches without losing unrelated imports', async () => {
+    const first = await addFile('bulk-concurrent-first')
+    const second = await addFile('bulk-concurrent-second')
+    const [one, two, added] = await Promise.all([
+      storage.deleteModFilesFromCatalog([first.id]),
+      storage.deleteModFilesFromCatalog([first.id, second.id]),
+      addFile('bulk-concurrent-survivor')
+    ])
+    expect(one.results).toHaveLength(1)
+    expect(two.missingFileIds).toEqual([first.id])
+    expect((await storage.getModFileCatalog()).some((file) => file.id === added.id)).toBe(true)
+  })
+})

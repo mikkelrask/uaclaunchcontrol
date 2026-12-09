@@ -788,5 +788,18 @@
   "libraries.linkZips": "Link ZIPs as-is",
   "libraries.linkZip": "Link {name} as-is",
   "libraries.zipAsIs": "ZIP · as-is",
-  "libraries.zipHint": "ZIPs are linked as-is. Use the regular file importer for archives that need unpacking."
+  "libraries.zipHint": "ZIPs are linked as-is. Use the regular file importer for archives that need unpacking.",
+  "catalog.deletion.bulkRemoved": "{count, plural, one {Removed # file from your mod file catalog.} other {Removed # files from your mod file catalog.}}",
+  "catalog.deletion.bulkDiskResults": "Files deleted from disk: {deleted}. Already absent: {absent}.",
+  "catalog.deletion.bulkDiskFailed": "{count, plural, one {# file could not be deleted from disk. Remove it manually: {names}} other {# files could not be deleted from disk. Remove them manually: {names}}}",
+  "catalog.deletion.bulkAlreadyRemoved": "{count, plural, one {# selected file was already absent from the catalog.} other {# selected files were already absent from the catalog.}}",
+  "catalog.deletion.requestFailed": "Could not remove selected files",
+  "catalog.deletion.refreshAndRetry": "Your catalog will be refreshed. Check the remaining files and try again.",
+  "catalog.selection.deleteSelected": "Delete selected",
+  "catalog.delete.confirmBulk": "Remove {count} selected files from your mod file catalog?",
+  "catalog.delete.selectedFiles": "Files to remove",
+  "catalog.delete.linkedOriginalsSafe": "{count, plural, one {# linked library original will be left untouched, including when disk deletion is selected.} other {# linked library originals will be left untouched, including when disk deletion is selected.}}",
+  "catalog.delete.alsoDeleteManagedFiles": "Also delete {count, plural, one {# managed file} other {# managed files}} from disk",
+  "catalog.delete.diskWarning": "Disk deletion is permanent. Protocols using these files may no longer launch.",
+  "catalog.delete.removing": "Removing…"
 }

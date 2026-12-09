@@ -161,6 +161,10 @@ let failImport = false
 let holdScan = false
 let enrichOnScan = false
 let registryApplied = false
+let failBulkDelete = false
+let holdBulkDelete = false
+let releaseBulkDelete
+const bulkDeletes = []
 const writes = []
 const errors = []
 const scanRequests = []
@@ -358,6 +362,38 @@ app.whenReady().then(async () => {
         libraries = []
         catalog = catalog.filter((file) => !file.storage)
         result = { success: true }
+      } else if (url.pathname === '/api/mod-files/catalog/bulk-delete') {
+        const data = await request.json()
+        bulkDeletes.push(data)
+        if (holdBulkDelete)
+          await new Promise((resolve) => {
+            releaseBulkDelete = resolve
+          })
+        if (failBulkDelete) {
+          failBulkDelete = false
+          status = 500
+          result = { message: 'Fixture catalog write failed' }
+        } else {
+          const ids = [...new Set(data.fileIds)]
+          result = {
+            results: ids
+              .filter((id) => catalog.some((file) => file.id === id))
+              .map((fileId) => {
+                const file = catalog.find((entry) => entry.id === fileId)
+                return {
+                  fileId,
+                  fileOutcome:
+                    !data.deleteFile || file.storage
+                      ? 'not-requested'
+                      : fileId === 9002
+                        ? 'failed'
+                        : 'deleted'
+                }
+              }),
+            missingFileIds: ids.filter((id) => !catalog.some((file) => file.id === id))
+          }
+          catalog = catalog.filter((file) => !ids.includes(file.id))
+        }
       } else if (url.pathname === '/api/mod-files/selection') {
         const data = await request.json()
         result = {
@@ -718,6 +754,170 @@ app.whenReady().then(async () => {
     await waitFor(`!document.querySelector('[data-library-id="library"]')`)
     assert.equal(libraries.length, 0)
     assert.equal(catalog.length, 1)
+
+    // Bulk deletion uses the same rendered catalogue with disposable API fixtures.
+    const linked = (id, name) => ({
+      id,
+      name,
+      fileName: `${name}.wad`,
+      fileType: 'WAD',
+      filePath: '',
+      hashValue: `linked-${id}`,
+      availability: 'offline',
+      storage: { kind: 'linked', libraryId: 'removed-library', relativePath: `${name}.wad` }
+    })
+    const managed = (id, name) => ({
+      id,
+      name,
+      fileName: `${name}.pk3`,
+      fileType: 'PK3',
+      filePath: `files/${name}.pk3`,
+      hashValue: `managed-${id}`
+    })
+    catalog.push(
+      managed(9001, 'Bulk managed'),
+      ...Array.from({ length: 20 }, (_, i) => managed(9100 + i, `Unselected ${i}`)),
+      linked(9999, 'Bulk linked'),
+      linked(9996, 'Linked only first'),
+      linked(9997, 'Linked only second'),
+      managed(9002, 'Disk test locked'),
+      managed(9003, 'Disk test deleted'),
+      managed(9004, 'Disk test stale')
+    )
+    await window.loadFile(renderer)
+    await goCatalog()
+    const bulkButton = '[data-testid="delete-catalog-selection"]'
+    const deleteDialog = '[data-testid="catalog-delete-dialog"]'
+    const search = `${catalogSelector} input[placeholder="Search catalog..."]`
+    assert.equal(await evaluate(`document.querySelector('${bulkButton}').disabled`), true)
+    await click(`${catalogSelector} [data-row-id="9001"] [role="checkbox"]`)
+    await click(`${catalogSelector} [aria-label="Go to next page"]`)
+    await waitFor(`!!document.querySelector('${catalogSelector} [data-row-id="9999"]')`)
+    await click(`${catalogSelector} [data-row-id="9999"] [role="checkbox"]`)
+    // Search hides the managed selection; confirmation must still include it.
+    await fill(search, 'Bulk linked')
+    await click(bulkButton)
+    await waitFor(
+      `document.querySelector('${deleteDialog}')?.textContent.includes('2 selected files')`
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${deleteDialog} [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'unchecked'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${deleteDialog}').textContent.includes('Bulk managed')`
+      ),
+      true
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${deleteDialog}').textContent.includes('1 linked library original will be left untouched')`
+      ),
+      true
+    )
+    await capture('bulk-delete-mixed-default')
+    await click(`${deleteDialog} [role="checkbox"]`)
+    await click(`${deleteDialog} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${deleteDialog}')`)
+    assert.equal(bulkDeletes.length, 0)
+    await click(bulkButton)
+    await waitFor(`!!document.querySelector('${deleteDialog}')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${deleteDialog} [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'unchecked'
+    )
+    holdBulkDelete = true
+    await click(`${deleteDialog} button`, 'Delete')
+    await waitFor(`document.querySelector('${deleteDialog}').getAttribute('aria-busy') === 'true'`)
+    await waitFor(`document.querySelector('${deleteDialog} button').disabled`)
+    assert.equal(bulkDeletes.length, 1)
+    await evaluate(`document.querySelector('${deleteDialog} button:last-of-type').click()`)
+    await key('Escape')
+    assert.equal(await evaluate(`!!document.querySelector('${deleteDialog}')`), true)
+    assert.equal(bulkDeletes.length, 1)
+    assert.equal(await evaluate(`document.querySelector('${bulkButton}').disabled`), true)
+    holdBulkDelete = false
+    releaseBulkDelete()
+    await waitFor(`!document.querySelector('${deleteDialog}')`)
+    assert.deepEqual([...bulkDeletes[0].fileIds].sort(), [9001, 9999])
+    assert.equal(bulkDeletes[0].deleteFile, false)
+    assert.equal(
+      catalog.some((file) => file.id === 1),
+      true
+    )
+    assert.equal(
+      catalog.some((file) => file.id === 9100),
+      true
+    )
+
+    // An entirely linked selection never offers filesystem deletion.
+    await fill(search, 'Linked only')
+    await click(`${catalogSelector} [aria-label="Select all files on this page"]`)
+    await click(bulkButton)
+    await waitFor(`!!document.querySelector('${deleteDialog}')`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${deleteDialog} [role="checkbox"]').length`),
+      0
+    )
+    await capture('bulk-delete-linked-only')
+    await click(`${deleteDialog} button`, 'Delete')
+    await waitFor(`!document.querySelector('${deleteDialog}')`)
+    assert.equal(bulkDeletes[1].deleteFile, false)
+
+    // A failed request retains the rows and selection so the user can retry.
+    await fill(search, 'Disk test')
+    await click(`${catalogSelector} [aria-label="Select all files on this page"]`)
+    await click(bulkButton)
+    await waitFor(`!!document.querySelector('${deleteDialog}')`)
+    failBulkDelete = true
+    await click(`${deleteDialog} button`, 'Delete')
+    await waitFor(`!document.querySelector('${deleteDialog}')`)
+    await waitFor(`document.body.textContent.includes('Could not remove selected files')`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${catalogSelector} [data-row-id]').length`),
+      3
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${catalogSelector}').textContent.includes('3 selected')`
+      ),
+      true
+    )
+    await click(bulkButton)
+    await waitFor(`!!document.querySelector('${deleteDialog}')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('${deleteDialog} [role="checkbox"]').getAttribute('data-state')`
+      ),
+      'unchecked'
+    )
+    await click(`${deleteDialog} [role="checkbox"]`)
+    await waitFor(
+      `document.querySelector('${deleteDialog}').textContent.includes('Disk deletion is permanent')`
+    )
+    await capture('bulk-delete-disk-warning')
+    catalog = catalog.filter((file) => file.id !== 9004)
+    await click(`${deleteDialog} button`, 'Delete')
+    await waitFor(`!document.querySelector('${deleteDialog}')`)
+    await waitFor(`document.body.textContent.includes('Remove it manually: Disk test locked')`)
+    assert.equal(bulkDeletes[3].deleteFile, true)
+    assert.deepEqual([...bulkDeletes[3].fileIds].sort(), [9002, 9003, 9004])
+    await waitFor(`document.querySelector('${catalogSelector}').textContent.includes('0 selected')`)
+    assert.equal(
+      await evaluate(
+        `document.body.textContent.includes('1 selected file was already absent from the catalog.')`
+      ),
+      true
+    )
+    assert.equal(
+      catalog.some((file) => [9002, 9003, 9004].includes(file.id)),
+      false
+    )
     assert.deepEqual(errors, [])
     console.log(
       JSON.stringify(
@@ -745,7 +945,13 @@ app.whenReady().then(async () => {
             'rescan',
             'compact 125% layout',
             'root relink',
-            'original-safe removal'
+            'original-safe removal',
+            'bulk delete across pages and filters',
+            'catalogue-only default and cancellation reset',
+            'linked-only bulk delete protection',
+            'busy deletion blocks duplicate requests and dismissal',
+            'failed bulk request preserves rows and selection',
+            'partial disk failures and stale IDs reported'
           ],
           screenshots: screenshotDirectory
         },
