@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { LocalLibraries } from '@/components/catalog/LocalLibraries'
 import { getCatalogColumns } from '@/components/catalog-columns'
 import type { IModFile, CatalogFileDeleteOutcome } from '@shared/schema'
-import { Loader2, Plus, Upload } from 'lucide-react'
+import { Loader2, Plus, Trash2, Upload } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { api } from '@/api'
 import { CATEGORIES } from '@shared/categories'
@@ -146,7 +146,9 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     handleEditClearConfigFile
   } = useCatalogEdit({ onChange, catalogFiles, availableRequiredFiles })
 
-  const [deleteTarget, setDeleteTarget] = useState<IModFile | null>(null)
+  const [deleteTargets, setDeleteTargets] = useState<IModFile[]>([])
+  const [isDeleting, setIsDeleting] = useState(false)
+  const deleting = useRef(false)
   const [deleteFromDisk, setDeleteFromDisk] = useState(false)
 
   const { isDraggingFile, handleFileDragOver, handleFileDragLeave, processDrop } = useFileDrop()
@@ -165,7 +167,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   }, [])
 
   const handleCreateProtocol = async (): Promise<void> => {
-    if (preparingProtocol.current || selectedIds.length === 0) return
+    if (preparingProtocol.current || deleting.current || selectedIds.length === 0) return
     preparingProtocol.current = true
     setIsPreparingProtocol(true)
     try {
@@ -208,10 +210,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
       ),
     [files, showSidecarOnly, fileTypeFilter, categoryFilter]
   )
-
-  const handleRemoveFile = (id: number): void => {
-    onChange(files.filter((f) => f.id !== id))
-  }
 
   const handleFileDrop = async (e: React.DragEvent): Promise<void> => {
     const { t } = getTranslate('desktop')
@@ -301,39 +299,116 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     }
   }
 
-  const handleDeleteFromCatalog = async (file: IModFile): Promise<void> => {
-    setDeleteTarget(file)
+  const openDeleteDialog = (targets: IModFile[]): void => {
+    if (isDeleting || isPreparingProtocol) return
+    setDeleteTargets(targets)
     setDeleteFromDisk(false)
   }
 
-  const confirmDelete = async (): Promise<void> => {
-    const { t } = getTranslate('desktop')
+  const handleDeleteFromCatalog = (file: IModFile): void => openDeleteDialog([file])
 
-    const file = deleteTarget
-    if (!file) return
-    setDeleteTarget(null)
+  const confirmDelete = async (): Promise<void> => {
+    if (!deleteTargets.length || deleting.current) return
+    deleting.current = true
+    setIsDeleting(true)
+    const targets = deleteTargets
     try {
-      const { fileOutcome } = await api.deleteFromCatalog(file.id, deleteFromDisk)
-      handleRemoveFile(file.id)
-      // The catalog query caches with staleTime: Infinity — without
-      // invalidating, other views (install page, file lists, re-hydration)
-      // keep seeing the deleted entry until a full reload.
+      const result = await api.bulkDeleteFromCatalog(
+        targets.map((file) => file.id),
+        deleteFromDisk
+      )
+      if (!mounted.current) return
+      const removedIds = new Set([
+        ...result.results.map((entry) => entry.fileId),
+        ...result.missingFileIds
+      ])
+      onChange(files.filter((file) => !removedIds.has(file.id)))
+      setSelectedIds((ids) => ids.filter((id) => !removedIds.has(Number(id))))
+      setDeleteTargets([])
+
+      if (targets.length === 1 && result.results.length === 1) {
+        toast(
+          deleteOutcomeToast(
+            result.results[0].fileOutcome,
+            targets[0].name || targets[0].fileName || String(targets[0].id)
+          )
+        )
+      } else {
+        const failed = result.results.filter((entry) => entry.fileOutcome === 'failed')
+        const descriptions = [
+          t(
+            'catalog.deletion.bulkRemoved',
+            '{count, plural, one {Removed # file from your mod file catalog.} other {Removed # files from your mod file catalog.}}',
+            {
+              count: result.results.length
+            }
+          )
+        ]
+        if (deleteFromDisk) {
+          descriptions.push(
+            t(
+              'catalog.deletion.bulkDiskResults',
+              'Files deleted from disk: {deleted}. Already absent: {absent}.',
+              {
+                deleted: result.results.filter((entry) => entry.fileOutcome === 'deleted').length,
+                absent: result.results.filter((entry) => entry.fileOutcome === 'already-absent')
+                  .length
+              }
+            )
+          )
+        }
+        if (failed.length) {
+          descriptions.push(
+            t(
+              'catalog.deletion.bulkDiskFailed',
+              '{count, plural, one {# file could not be deleted from disk. Remove it manually: {names}} other {# files could not be deleted from disk. Remove them manually: {names}}}',
+              {
+                count: failed.length,
+                names: failed
+                  .map((entry) => targets.find((file) => file.id === entry.fileId))
+                  .map((file) => file?.name || file?.fileName || '')
+                  .join(', ')
+              }
+            )
+          )
+        }
+        if (result.missingFileIds.length) {
+          descriptions.push(
+            t(
+              'catalog.deletion.bulkAlreadyRemoved',
+              '{count, plural, one {# selected file was already absent from the catalog.} other {# selected files were already absent from the catalog.}}',
+              { count: result.missingFileIds.length }
+            )
+          )
+        }
+        toast({
+          title: failed.length ? 'SYSTEM: file_delete_failed' : 'SYSTEM: remove_success',
+          description: descriptions.join(' '),
+          variant: failed.length ? 'destructive' : 'default'
+        })
+      }
+    } catch (error: unknown) {
+      if (!mounted.current) return
+      log.error('Failed to remove catalogue selection:', error)
+      toast({
+        title: t('catalog.deletion.requestFailed', 'Could not remove selected files'),
+        description: t(
+          'catalog.deletion.refreshAndRetry',
+          'Your catalog will be refreshed. Check the remaining files and try again.'
+        ),
+        variant: 'destructive'
+      })
+      setDeleteTargets([])
+    } finally {
+      // Refresh even after an uncertain response: the backend may have completed.
       void queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog'] })
       void queryClient.invalidateQueries({ queryKey: ['/api/mod-files/catalog/search'] })
-      const label = file.name || file.fileName || t('catalog.manager.thisFile', 'this file')
-      toast(deleteOutcomeToast(fileOutcome, label))
-    } catch {
-      handleRemoveFile(file.id)
-      toast({
-        title: 'SYSTEM: Warning!',
-        description: t(
-          'catalog.manager.fileRemovedFromViewMayNeedManualDeletionFrom',
-          'File "{fileName}" removed from view (may need manual deletion from catalog)',
-          { fileName: String(file.name || file.fileName) }
-        )
-      })
+      deleting.current = false
+      if (mounted.current) setIsDeleting(false)
     }
   }
+
+  const selectionBusy = isPreparingProtocol || isDeleting || deleteTargets.length > 0
 
   const handleOpenUrl = (url: string): void => {
     if (url) {
@@ -368,27 +443,41 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
 
       <div
         className="flex flex-wrap items-center justify-between gap-3"
-        aria-busy={isPreparingProtocol}
+        aria-busy={isPreparingProtocol || isDeleting}
       >
         <span className="text-sm text-app-secondary" aria-live="polite">
           {t('catalog.selection.selectedCount', '{count} selected', { count: selectedIds.length })}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={selectedIds.length === 0 || isPreparingProtocol}
+            disabled={selectedIds.length === 0 || selectionBusy}
             onClick={() => setSelectedIds([])}
           >
             {t('catalog.selection.clear', 'Clear selection')}
+          </Button>
+          <Button
+            data-testid="delete-catalog-selection"
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={selectedIds.length === 0 || selectionBusy}
+            onClick={() => {
+              const ids = new Set(selectedIds)
+              openDeleteDialog(files.filter((file) => ids.has(String(file.id))))
+            }}
+          >
+            <Trash2 className="h-4 w-4 mr-2" />
+            {t('catalog.selection.deleteSelected', 'Delete selected')}
           </Button>
           <Button
             data-testid="create-protocol-from-catalog"
             type="button"
             size="sm"
             className="bg-accent-highlight"
-            disabled={selectedIds.length === 0 || isPreparingProtocol}
+            disabled={selectedIds.length === 0 || selectionBusy}
             onClick={() => void handleCreateProtocol()}
           >
             {isPreparingProtocol ? (
@@ -432,7 +521,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
               onChange: setSelectedIds,
               getId: (file) => String(file.id),
               getLabel: (file) => file.name || file.fileName || String(file.id),
-              disabled: isPreparingProtocol
+              disabled: selectionBusy
             }}
             searchKey="name"
             searchPlaceholder={t('catalog.manager.searchCatalog', 'Search catalog...')}
@@ -539,10 +628,11 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
       />
 
       <DeleteConfirmDialog
-        target={deleteTarget}
+        targets={deleteTargets}
+        isDeleting={isDeleting}
         deleteFromDisk={deleteFromDisk}
         onDeleteFromDiskChange={(checked) => setDeleteFromDisk(checked)}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => !deleting.current && setDeleteTargets([])}
         onConfirm={confirmDelete}
       />
 
