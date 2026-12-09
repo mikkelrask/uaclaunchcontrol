@@ -222,10 +222,7 @@ export function SettingsGeneralTab({
             }
           />
         </div>
-      </section>
 
-      <section className="settings-group" aria-labelledby={`${id}-imports`}>
-        <h3 id={`${id}-imports`}>{t('settings.imports.title', 'Imports')}</h3>
         <div className="settings-row">
           <div>
             <Label htmlFor={`${id}-trash-originals`}>
