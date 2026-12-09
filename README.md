@@ -19,7 +19,11 @@ No more memorizing launch order or blindly running .bat files to rip and tear.
 
 Build protocols from a searchable catalogue of mod files, with categories, versions and dependency/load-order metadata. Select files in bulk through **Add files**, or select them in Mod Files and choose **Create Protocol** to prefill a setup for review.
 
+Remove selected catalogue entries in bulk, with an optional managed-file deletion. Linked-library originals are always kept. After importing or downloading mods, choose **Create Protocol** from the success notification to prepare a setup with those files and their dependencies. The action also stays available in notification history.
+
 Import new files through shared metadata/archive dialogs, or [link existing libraries](https://uac-soft.online/guides/linked-libraries/) without copying or renaming their files. Managed imports keep their original filenames unless a different file already occupies the destination name.
+
+Import dialogs can optionally move the original to the system bin after a verified managed copy is saved. This starts off; its default is configurable under **Settings → General → Launch behaviour** and can be overridden for each import. Linked originals, UAC-managed files and archives with unimported contents are kept.
 
 Choose a base game and source port per protocol, review the final load order, and optionally create an isolated configuration. Settings stages changes until **Apply Changes**, with live appearance previews. The header adapts to smaller windows with compact search and menu navigation.
 
