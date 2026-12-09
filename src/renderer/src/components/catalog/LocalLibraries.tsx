@@ -8,6 +8,8 @@ import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useToast } from '@/hooks/use-toast'
+import { withProtocolOffer } from '@/components/catalog/importNotification'
 import {
   Dialog,
   DialogContent,
@@ -20,11 +22,11 @@ import {
 interface Props {
   catalog: IModFile[]
   onChange: (files: IModFile[]) => void
-  onImported?: (files: IModFile[]) => void
 }
 
-export function LocalLibraries({ catalog, onChange, onImported }: Props): React.ReactElement {
+export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement {
   const { t } = useTranslate('desktop')
+  const { toast } = useToast()
   const queryClient = useQueryClient()
   const {
     data: libraries = [],
@@ -184,7 +186,19 @@ export function LocalLibraries({ catalog, onChange, onImported }: Props): React.
         )
       )
       await refresh()
-      if (mounted.current) onImported?.(imported)
+      if (mounted.current)
+        toast(
+          withProtocolOffer(
+            {
+              title: 'SYSTEM: library_linked',
+              description: t(
+                'libraries.added',
+                'Library linked. Your files stay in their original folder.'
+              )
+            },
+            imported
+          )
+        )
       scanId.current = null
       setOpen(false)
       setScan(null)

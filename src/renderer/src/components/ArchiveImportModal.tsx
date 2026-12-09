@@ -31,6 +31,7 @@ import { REGISTRY_API_URL } from '@shared/registry-config'
 import { CATEGORIES } from '@shared/categories'
 import type { ModDownloadRegistryMeta } from '@shared/modDownload'
 import type { IModFile } from '@shared/schema'
+import { withProtocolOffer } from '@/components/catalog/importNotification'
 
 export interface ArchiveImportModalProps {
   open: boolean
@@ -38,6 +39,7 @@ export interface ArchiveImportModalProps {
   scanResult: ArchiveScanResult | null
   onImportComplete: (files: IModFile[]) => void | Promise<void>
   confirmLabel?: string
+  offerProtocol?: boolean
   archiveFilePath?: string
   /** Registry metadata of the downloaded archive — pre-fills the import fields. */
   registryMeta?: ModDownloadRegistryMeta
@@ -77,6 +79,7 @@ export function ArchiveImportModal({
   scanResult,
   onImportComplete,
   confirmLabel,
+  offerProtocol = true,
   archiveFilePath,
   registryMeta
 }: ArchiveImportModalProps): React.ReactElement | null {
@@ -338,28 +341,32 @@ export function ArchiveImportModal({
         }
 
         toast(
-          existing
-            ? {
-                title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
-                description: restored
-                  ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
-                      name: String(created.name || created.fileName)
-                    })
-                  : t(
-                      'install.archive.isAlreadyInYourCatalogNothingWasAdded',
-                      '"{fileName}" is already in your catalog — nothing was added.',
-                      { fileName: String(created.name || created.fileName) }
-                    ),
-                variant: 'default'
-              }
-            : {
-                title: 'SYSTEM: archive_accepted',
-                description: t(
-                  'install.archive.addedToCatalog',
-                  '"{importNameValue}" added to catalog.',
-                  { importNameValue: String(importNameValue) }
-                )
-              }
+          withProtocolOffer(
+            existing
+              ? {
+                  title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
+                  description: restored
+                    ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
+                        name: String(created.name || created.fileName)
+                      })
+                    : t(
+                        'install.archive.isAlreadyInYourCatalogNothingWasAdded',
+                        '"{fileName}" is already in your catalog — nothing was added.',
+                        { fileName: String(created.name || created.fileName) }
+                      ),
+                  variant: 'default'
+                }
+              : {
+                  title: 'SYSTEM: archive_accepted',
+                  description: t(
+                    'install.archive.addedToCatalog',
+                    '"{importNameValue}" added to catalog.',
+                    { importNameValue: String(importNameValue) }
+                  )
+                },
+            completedFiles,
+            offerProtocol
+          )
         )
       } else {
         // Import individual extracted files
@@ -402,14 +409,20 @@ export function ArchiveImportModal({
           }
         }
 
-        toast({
-          title: 'SYSTEM: archive_extracted',
-          description: t(
-            'install.archive.importComplete',
-            '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
-            { count: filesToImport.length }
+        toast(
+          withProtocolOffer(
+            {
+              title: 'SYSTEM: archive_extracted',
+              description: t(
+                'install.archive.importComplete',
+                '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
+                { count: filesToImport.length }
+              )
+            },
+            completedFiles,
+            offerProtocol
           )
-        })
+        )
       }
 
       await onImportComplete(completedFiles)

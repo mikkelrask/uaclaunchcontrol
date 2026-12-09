@@ -13,6 +13,10 @@ import { Button } from '@/components/ui/button'
 
 import { createLogger } from '@shared/logger'
 import { getArchiveExtension } from '@shared/archive'
+import { withProtocolOffer } from '@/components/catalog/importNotification'
+import { recordNotification } from '@/lib/notifications'
+import { createProtocolFromFiles } from '@/lib/install/createProtocolFromFiles'
+import { useTranslate } from '@tolgee/react'
 
 const log = createLogger('ModDownloadManager')
 
@@ -34,9 +38,7 @@ interface ModDownloadManagerProps {
  * The download cards themselves render in the Toaster, stacked with the
  * regular toast notifications in one bottom-right column.
  */
-export function ModDownloadManager({
-  modDownloads
-}: ModDownloadManagerProps): React.ReactElement {
+export function ModDownloadManager({ modDownloads }: ModDownloadManagerProps): React.ReactElement {
   const { downloads, dismiss } = modDownloads
   const queryClient = useQueryClient()
   const { toast } = useToast()
@@ -67,6 +69,23 @@ export function ModDownloadManager({
       if (!event.catalogEntry) continue
       if (invalidatedIds.current.has(event.id)) continue
       invalidatedIds.current.add(event.id)
+      const notification = withProtocolOffer(
+        {
+          title: event.filePath
+            ? 'Download complete'
+            : event.alreadyInCatalog
+              ? 'Already in catalog'
+              : 'Added to catalog',
+          description: event.catalogEntry.name || event.catalogEntry.fileName || ''
+        },
+        [event.catalogEntry]
+      )
+      recordNotification({
+        id: `mod-download-${event.id}`,
+        title: notification.title,
+        description: notification.description,
+        action: notification.historyAction
+      })
       changed = true
     }
     if (changed) {
@@ -113,7 +132,7 @@ export function ModDownloadManager({
           onOpenChange={(open) => {
             if (!open) setArchiveImport(null)
           }}
-          onImportComplete={() => void handleArchiveImportComplete()}
+          onImportComplete={handleArchiveImportComplete}
         />
       )}
     </>
@@ -132,6 +151,8 @@ export function DownloadCard({
   onCancel: () => void
   onDismiss: () => void
 }): React.ReactElement {
+  const { t } = useTranslate('desktop')
+  const [creating, setCreating] = useState(false)
   const active =
     event.state === 'preparing' || event.state === 'started' || event.state === 'progress'
   const transferring = event.state === 'started' || event.state === 'progress'
@@ -151,7 +172,7 @@ export function DownloadCard({
   }
 
   return (
-    <Card className="shadow-lg">
+    <Card className="shadow-lg" data-testid="mod-download-card">
       <CardContent className="p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -163,6 +184,23 @@ export function DownloadCard({
               <p className="mt-0.5 truncate text-xs text-muted-foreground">
                 {event.catalogEntry.name}
               </p>
+            )}
+            {event.state === 'completed' && event.catalogEntry && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                disabled={creating}
+                onClick={async () => {
+                  setCreating(true)
+                  const opened = await createProtocolFromFiles([event.catalogEntry!.id])
+                  setCreating(false)
+                  if (opened) onDismiss()
+                }}
+              >
+                {t('catalog.selection.createProtocol', 'Create Protocol')}
+              </Button>
             )}
             {transferring && (
               <div className="mt-2 flex items-center gap-2">

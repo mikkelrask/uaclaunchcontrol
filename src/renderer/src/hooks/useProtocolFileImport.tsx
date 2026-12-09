@@ -50,6 +50,7 @@ export function useProtocolFileImport(onAdd: (files: IModFile[]) => void): {
   const archive = useFileImport({ onImported })
   const add = useCatalogAdd({
     onImported,
+    offerProtocol: false,
     catalogFiles,
     availableRequiredFiles: catalogFiles.filter((file) => !file.sidecarOnly && file.hashValue),
     tryArchiveImport: archive.tryArchiveImport
@@ -94,6 +95,7 @@ export function useProtocolFileImport(onAdd: (files: IModFile[]) => void): {
           onCancel={cancel}
         />
         <ArchiveImportModal
+          offerProtocol={false}
           open={archive.isArchiveModalOpen}
           onOpenChange={(open) => {
             archive.setIsArchiveModalOpen(open)

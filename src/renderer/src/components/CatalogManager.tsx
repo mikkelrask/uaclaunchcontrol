@@ -33,7 +33,6 @@ import { EditFileDialog } from '@/components/catalog/EditFileDialog'
 import { DeleteConfirmDialog } from '@/components/catalog/DeleteConfirmDialog'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { setPendingProtocolFiles } from '@/lib/install/pendingProtocolFiles'
-import { PostImportProtocolOffer } from '@/components/catalog/PostImportProtocolOffer'
 
 import { createLogger } from '@shared/logger'
 
@@ -107,10 +106,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   })
 
   const availableRequiredFiles = catalogFiles.filter((f) => !f.sidecarOnly && f.hashValue)
-  const [importedFiles, setImportedFiles] = useState<IModFile[]>([])
-  const handleImported = (completed: IModFile[]): void => {
-    setImportedFiles([...new Map(completed.map((file) => [file.id, file])).values()])
-  }
 
   const {
     isArchiveModalOpen,
@@ -119,7 +114,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     archiveFilePath,
     tryArchiveImport,
     handleArchiveImportComplete
-  } = useFileImport({ onChange, onImported: handleImported })
+  } = useFileImport({ onChange })
 
   const {
     addForm,
@@ -137,7 +132,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     resetLookupState
   } = useCatalogAdd({
     onChange,
-    onImported: handleImported,
     catalogFiles,
     availableRequiredFiles,
     tryArchiveImport
@@ -189,7 +183,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
       const selection = await api.resolveModFileSelection(fileIds)
       if (!mounted.current) return
       setSelectedIds([])
-      setImportedFiles([])
       setPendingProtocolFiles(selection)
     } catch (error: unknown) {
       if (!mounted.current) return
@@ -212,10 +205,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
   useEffect(() => {
     setSelectedIds((current) => {
       const available = current.filter((id) => files.some((file) => String(file.id) === id))
-      return available.length === current.length ? current : available
-    })
-    setImportedFiles((current) => {
-      const available = current.filter((file) => files.some((entry) => entry.id === file.id))
       return available.length === current.length ? current : available
     })
   }, [files])
@@ -438,7 +427,7 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
 
   return (
     <div className="space-y-4" data-testid="mod-file-catalog">
-      <LocalLibraries catalog={catalogFiles} onChange={onChange} onImported={handleImported} />
+      <LocalLibraries catalog={catalogFiles} onChange={onChange} />
       <div
         onClick={handleBrowseFile}
         onDragOver={handleFileDragOver}
@@ -460,13 +449,6 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
           </span>
         </div>
       </div>
-
-      <PostImportProtocolOffer
-        files={importedFiles}
-        busy={isPreparingProtocol || isDeleting}
-        onCreate={() => void handleCreateProtocol(importedFiles.map((file) => file.id))}
-        onDismiss={() => setImportedFiles([])}
-      />
 
       <div
         className="flex flex-wrap items-center justify-between gap-3"
