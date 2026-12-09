@@ -11,7 +11,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-protocols-electron-')
 const screenshotDirectory = process.env.UAC_PROTOCOLS_SCREENSHOT_DIR
 app.setPath('userData', profile)
 app.disableHardwareAcceleration()
-const deadline = setTimeout(() => app.exit(1), 90000)
+const deadline = setTimeout(() => app.exit(1), 120000)
 let window
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function evaluate(expression) {
@@ -178,6 +178,8 @@ const missing = {
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
 let failNextCatalogImport = false
+let cleanupOutcome = 'trashed'
+let archiveHasSkipped = false
 let failNextSelection = false
 let delayNextSelection = 0
 let nextPickerResult = { canceled: true, filePaths: [] }
@@ -326,15 +328,23 @@ app.whenReady().then(async () => {
         nextPickerResult = { canceled: true, filePaths: [] }
       } else if (url.pathname === '/api/mod-files/hash') {
         const { filePath } = await request.json()
-        result = filePath.endsWith('/target.pk3')
-          ? 'disk-target'
-          : filePath.endsWith('.pk3')
-            ? 'disk-plain'
-            : 'disk-archive'
+        result = filePath.includes('/cleanup-')
+          ? `cleanup-${path.basename(filePath)}`
+          : filePath.endsWith('/target.pk3')
+            ? 'disk-target'
+            : filePath.endsWith('.pk3')
+              ? 'disk-plain'
+              : 'disk-archive'
       } else if (url.pathname === '/api/mod-files/archive-scan') {
         const data = await request.json()
         archiveScans.push(data)
-        result = { tempDir: '/fixture/extracted', supported: archiveFiles, skipped: [] }
+        result = {
+          tempDir: '/fixture/extracted',
+          supported: archiveFiles,
+          skipped: archiveHasSkipped
+            ? [{ fileName: 'readme.txt', relativePath: 'readme.txt', reason: 'Unsupported' }]
+            : []
+        }
       } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'POST') {
         const data = await request.json()
         if (!data.hashValue) data.hashValue = 'disk-archive'
@@ -343,7 +353,13 @@ app.whenReady().then(async () => {
           failNextCatalogImport = false
           status = 500
           result = { message: 'Fixture import failure' }
-        } else result = storeImportedFile(data)
+        } else {
+          const { trashOriginal, ...fileData } = data
+          result = {
+            ...storeImportedFile(fileData),
+            ...(trashOriginal ? { sourceCleanup: { outcome: cleanupOutcome } } : {})
+          }
+        }
       } else if (url.pathname === '/api/mod-files/archive-import') {
         const data = await request.json()
         writes.push({ path: url.pathname, data })
@@ -356,6 +372,11 @@ app.whenReady().then(async () => {
             fileType: scanned.fileType
           }).file
         })
+        if (typeof data.trashOriginal === 'boolean')
+          result = {
+            files: result,
+            ...(data.trashOriginal ? { sourceCleanup: { outcome: cleanupOutcome } } : {})
+          }
       } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'GET') {
         status = failCatalog ? 500 : 200
         result = failCatalog ? { message: 'Fixture catalog failure' } : catalog
@@ -489,6 +510,159 @@ app.whenReady().then(async () => {
         )
       }
       console.log('Import notification layout passed at normal size and 125% zoom.')
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
+    const checkImportCleanup = async () => {
+      catalog = [base, addon, hud]
+      delete settings.trashOriginalsByDefault
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/install'")
+      await waitFor(
+        `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+      )
+      await click('[role="tab"]', 'Mod Files')
+      const fileDialog = '[data-testid="mod-file-import-dialog"]'
+      const archive = '[data-testid="archive-import-dialog"]'
+      const cleanup = '[data-testid="trash-import-original"]'
+      const browse = async (filePath) => {
+        nextPickerResult = { canceled: false, filePaths: [filePath] }
+        await click(`${modCatalog} .border-dashed`)
+      }
+      const waitFile = async () =>
+        waitFor(
+          `!!document.querySelector('${fileDialog} ${cleanup}') && !document.querySelector('${fileDialog} ${cleanup}').disabled`
+        )
+      const latestImport = () =>
+        writes.filter((write) => write.path === '/api/mod-files/catalog').at(-1).data
+      await browse('/fixture/cleanup-cancel.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'unchecked'
+      )
+      const beforeCancel = writes.length
+      await click(`${fileDialog} button`, 'Cancel')
+      await waitFor(`!document.querySelector('${fileDialog}')`)
+      assert.equal(writes.length, beforeCancel)
+
+      settings.trashOriginalsByDefault = true
+      await browse('/fixture/cleanup-override.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      await click(`${fileDialog} ${cleanup}`)
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(`!document.querySelector('${fileDialog}')`)
+      assert.equal(latestImport().trashOriginal, false)
+      assert.equal(settings.trashOriginalsByDefault, true)
+      await dismissToasts()
+
+      await browse('/fixture/cleanup-success.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      await evaluate(
+        `document.querySelector('${fileDialog} ${cleanup}').scrollIntoView({ block: 'nearest' })`
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').parentElement.getBoundingClientRect().height <= 24`
+        ),
+        true,
+        'Source cleanup should stay a compact checkbox row'
+      )
+      await capture('import-cleanup-enabled')
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(
+        `!document.querySelector('${fileDialog}') && document.body.textContent.includes('Original moved to the system bin.')`
+      )
+      assert.equal(latestImport().trashOriginal, true)
+      assert.equal(
+        await evaluate(`document.body.textContent.includes('SYSTEM: add_success')`),
+        true
+      )
+      await dismissToasts()
+
+      cleanupOutcome = 'failed'
+      await browse('/fixture/cleanup-bin-failure.pk3')
+      await waitFile()
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(
+        `!document.querySelector('${fileDialog}') && document.body.textContent.includes('The import succeeded, but the original could not be moved')`
+      )
+      assert(catalog.some((file) => file.fileName === 'cleanup-bin-failure.pk3'))
+      cleanupOutcome = 'trashed'
+      await dismissToasts()
+
+      await browse('/fixture/cleanup-pack.zip')
+      await waitFor(
+        `!!document.querySelector('${archive} ${cleanup}') && !document.querySelector('${archive} ${cleanup}').disabled`
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${archive} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      // Leave one mod unselected: cleanup becomes unavailable and the request keeps the archive.
+      await click(`${archive} [data-drag-index="0"] input[type="checkbox"]`)
+      await waitFor(`document.querySelector('${archive} ${cleanup}').disabled`)
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${archive} ${cleanup}').getAttribute('data-state')`
+        ),
+        'unchecked'
+      )
+      await capture('import-cleanup-partial-archive')
+      await click(`${archive} button`, 'Import 1 file')
+      await waitFor(`!document.querySelector('${archive}')`)
+      assert.equal(
+        writes.filter((write) => write.path === '/api/mod-files/archive-import').at(-1).data
+          .trashOriginal,
+        false
+      )
+      await dismissToasts()
+
+      archiveHasSkipped = true
+      await browse('/fixture/cleanup-readme.zip')
+      await waitFor(`!!document.querySelector('${archive} ${cleanup}')`)
+      assert.equal(await evaluate(`document.querySelector('${archive} ${cleanup}').disabled`), true)
+      await click(`${archive} button`, 'Cancel')
+      await waitFor(`!document.querySelector('${archive}')`)
+      archiveHasSkipped = false
+
+      await browse('/fixture/cleanup-complete.zip')
+      await waitFor(
+        `!!document.querySelector('${archive} ${cleanup}') && !document.querySelector('${archive} ${cleanup}').disabled`
+      )
+      await capture('import-cleanup-complete-archive')
+      await click(`${archive} button`, 'Import 2 files')
+      await waitFor(`!document.querySelector('${archive}')`)
+      assert.equal(
+        writes.filter((write) => write.path === '/api/mod-files/archive-import').at(-1).data
+          .trashOriginal,
+        true
+      )
+      await dismissToasts()
+      delete settings.trashOriginalsByDefault
+      console.log(
+        'Import cleanup checks passed: off initially, saved default, per-import override, bin failure, cancellation, and partial/full archives.'
+      )
+    }
+    if (process.env.UAC_IMPORT_CLEANUP_SMOKE === '1') {
+      await checkImportCleanup()
       clearTimeout(deadline)
       app.exit(0)
       return
@@ -1414,6 +1588,7 @@ app.whenReady().then(async () => {
     window.setSize(1280, 900)
     await waitFor('innerHeight === 900')
 
+    await checkImportCleanup()
     await checkRegistryNotifications()
 
     catalog = []
