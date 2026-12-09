@@ -11,7 +11,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-protocols-electron-')
 const screenshotDirectory = process.env.UAC_PROTOCOLS_SCREENSHOT_DIR
 app.setPath('userData', profile)
 app.disableHardwareAcceleration()
-const deadline = setTimeout(() => app.exit(1), 90000)
+const deadline = setTimeout(() => app.exit(1), 120000)
 let window
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function evaluate(expression) {
@@ -177,6 +177,9 @@ const missing = {
 }
 let catalog = [base, addon, sidecar, hud, stale, missing]
 let failCatalog = false
+let failNextCatalogImport = false
+let cleanupOutcome = 'trashed'
+let archiveHasSkipped = false
 let failNextSelection = false
 let delayNextSelection = 0
 let nextPickerResult = { canceled: true, filePaths: [] }
@@ -325,20 +328,38 @@ app.whenReady().then(async () => {
         nextPickerResult = { canceled: true, filePaths: [] }
       } else if (url.pathname === '/api/mod-files/hash') {
         const { filePath } = await request.json()
-        result = filePath.endsWith('/target.pk3')
-          ? 'disk-target'
-          : filePath.endsWith('.pk3')
-            ? 'disk-plain'
-            : 'disk-archive'
+        result = filePath.includes('/cleanup-')
+          ? `cleanup-${path.basename(filePath)}`
+          : filePath.endsWith('/target.pk3')
+            ? 'disk-target'
+            : filePath.endsWith('.pk3')
+              ? 'disk-plain'
+              : 'disk-archive'
       } else if (url.pathname === '/api/mod-files/archive-scan') {
         const data = await request.json()
         archiveScans.push(data)
-        result = { tempDir: '/fixture/extracted', supported: archiveFiles, skipped: [] }
+        result = {
+          tempDir: '/fixture/extracted',
+          supported: archiveFiles,
+          skipped: archiveHasSkipped
+            ? [{ fileName: 'readme.txt', relativePath: 'readme.txt', reason: 'Unsupported' }]
+            : []
+        }
       } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'POST') {
         const data = await request.json()
         if (!data.hashValue) data.hashValue = 'disk-archive'
         writes.push({ path: url.pathname, data })
-        result = storeImportedFile(data)
+        if (failNextCatalogImport) {
+          failNextCatalogImport = false
+          status = 500
+          result = { message: 'Fixture import failure' }
+        } else {
+          const { trashOriginal, ...fileData } = data
+          result = {
+            ...storeImportedFile(fileData),
+            ...(trashOriginal ? { sourceCleanup: { outcome: cleanupOutcome } } : {})
+          }
+        }
       } else if (url.pathname === '/api/mod-files/archive-import') {
         const data = await request.json()
         writes.push({ path: url.pathname, data })
@@ -351,6 +372,11 @@ app.whenReady().then(async () => {
             fileType: scanned.fileType
           }).file
         })
+        if (typeof data.trashOriginal === 'boolean')
+          result = {
+            files: result,
+            ...(data.trashOriginal ? { sourceCleanup: { outcome: cleanupOutcome } } : {})
+          }
       } else if (url.pathname === '/api/mod-files/catalog' && request.method === 'GET') {
         status = failCatalog ? 500 : 200
         result = failCatalog ? { message: 'Fixture catalog failure' } : catalog
@@ -420,6 +446,326 @@ app.whenReady().then(async () => {
     })
     window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
     await window.loadFile(renderer)
+    if (process.env.UAC_NOTIFICATION_LAYOUT_SMOKE === '1') {
+      await evaluate("location.hash = '/install'")
+      await waitFor(
+        `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+      )
+      await click('[role="tab"]', 'Mod Files')
+      nextPickerResult = { canceled: false, filePaths: ['/fixture/lights.pk3'] }
+      await click(`${modCatalog} .border-dashed`)
+      await waitFor(`!!document.querySelector('[data-testid="mod-file-import-dialog"]')`)
+      await click('[data-testid="mod-file-import-dialog"] button', 'Add to Catalog')
+      const notice =
+        'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
+      await waitFor(
+        `!document.querySelector('[data-testid="mod-file-import-dialog"]') && !!document.querySelector('${notice}')`
+      )
+      for (const [width, height, zoom] of [
+        [1280, 900, 1],
+        [820, 680, 1.25]
+      ]) {
+        window.setContentSize(width, height)
+        window.webContents.setZoomFactor(zoom)
+        await waitFor(`innerWidth === ${width / zoom} && innerHeight === ${height / zoom}`)
+        await capture(`import-notification-${width}-${zoom}`)
+        const layout = await evaluate(`(() => {
+          const notice = document.querySelector('${notice}')
+          const action = notice.querySelector('[data-testid="create-protocol-notification"]')
+          const text = notice.firstElementChild
+          const title = text.firstElementChild
+          const description = text.lastElementChild
+          const rect = notice.getBoundingClientRect()
+          const range = document.createRange()
+          range.selectNodeContents(title)
+          return {
+            actionBelowText: action.getBoundingClientRect().top >= description.getBoundingClientRect().bottom + 8,
+            titleText: title.textContent,
+            titleLines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size,
+            fits: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+            noOverflow: notice.scrollWidth <= notice.clientWidth,
+            textWidth: text.getBoundingClientRect().width,
+            toastWidth: rect.width
+          }
+        })()`)
+        assert.equal(
+          layout.actionBelowText,
+          true,
+          'Protocol action should sit below the full-width message'
+        )
+        assert.equal(
+          layout.titleText,
+          'SYSTEM: add_success',
+          'The standard notification title was changed'
+        )
+        assert.equal(layout.titleLines, 1, 'The notification title is squeezed onto multiple lines')
+        assert.equal(
+          layout.fits && layout.noOverflow,
+          true,
+          'Import notification leaves the viewport or overflows'
+        )
+        assert(
+          layout.textWidth > layout.toastWidth * 0.75,
+          'Message is squeezed into a narrow column'
+        )
+      }
+      console.log('Import notification layout passed at normal size and 125% zoom.')
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
+    const checkImportCleanup = async () => {
+      catalog = [base, addon, hud]
+      delete settings.trashOriginalsByDefault
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/install'")
+      await waitFor(
+        `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+      )
+      await click('[role="tab"]', 'Mod Files')
+      const fileDialog = '[data-testid="mod-file-import-dialog"]'
+      const archive = '[data-testid="archive-import-dialog"]'
+      const cleanup = '[data-testid="trash-import-original"]'
+      const browse = async (filePath) => {
+        nextPickerResult = { canceled: false, filePaths: [filePath] }
+        await click(`${modCatalog} .border-dashed`)
+      }
+      const waitFile = async () =>
+        waitFor(
+          `!!document.querySelector('${fileDialog} ${cleanup}') && !document.querySelector('${fileDialog} ${cleanup}').disabled`
+        )
+      const latestImport = () =>
+        writes.filter((write) => write.path === '/api/mod-files/catalog').at(-1).data
+      await browse('/fixture/cleanup-cancel.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'unchecked'
+      )
+      const beforeCancel = writes.length
+      await click(`${fileDialog} button`, 'Cancel')
+      await waitFor(`!document.querySelector('${fileDialog}')`)
+      assert.equal(writes.length, beforeCancel)
+
+      settings.trashOriginalsByDefault = true
+      await browse('/fixture/cleanup-override.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      await click(`${fileDialog} ${cleanup}`)
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(`!document.querySelector('${fileDialog}')`)
+      assert.equal(latestImport().trashOriginal, false)
+      assert.equal(settings.trashOriginalsByDefault, true)
+      await dismissToasts()
+
+      await browse('/fixture/cleanup-success.pk3')
+      await waitFile()
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      await evaluate(
+        `document.querySelector('${fileDialog} ${cleanup}').scrollIntoView({ block: 'nearest' })`
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${fileDialog} ${cleanup}').parentElement.getBoundingClientRect().height <= 24`
+        ),
+        true,
+        'Source cleanup should stay a compact checkbox row'
+      )
+      await capture('import-cleanup-enabled')
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(
+        `!document.querySelector('${fileDialog}') && document.body.textContent.includes('Original moved to the system bin.')`
+      )
+      assert.equal(latestImport().trashOriginal, true)
+      assert.equal(
+        await evaluate(`document.body.textContent.includes('SYSTEM: add_success')`),
+        true
+      )
+      await dismissToasts()
+
+      cleanupOutcome = 'failed'
+      await browse('/fixture/cleanup-bin-failure.pk3')
+      await waitFile()
+      await click(`${fileDialog} button`, 'Add to Catalog')
+      await waitFor(
+        `!document.querySelector('${fileDialog}') && document.body.textContent.includes('The import succeeded, but the original could not be moved')`
+      )
+      assert(catalog.some((file) => file.fileName === 'cleanup-bin-failure.pk3'))
+      cleanupOutcome = 'trashed'
+      await dismissToasts()
+
+      await browse('/fixture/cleanup-pack.zip')
+      await waitFor(
+        `!!document.querySelector('${archive} ${cleanup}') && !document.querySelector('${archive} ${cleanup}').disabled`
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${archive} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      // Leave one mod unselected: cleanup becomes unavailable and the request keeps the archive.
+      await click(`${archive} [data-drag-index="0"] input[type="checkbox"]`)
+      await waitFor(`document.querySelector('${archive} ${cleanup}').disabled`)
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${archive} ${cleanup}').getAttribute('data-state')`
+        ),
+        'unchecked'
+      )
+      await capture('import-cleanup-partial-archive')
+      await click(`${archive} button`, 'Import 1 file')
+      await waitFor(`!document.querySelector('${archive}')`)
+      assert.equal(
+        writes.filter((write) => write.path === '/api/mod-files/archive-import').at(-1).data
+          .trashOriginal,
+        false
+      )
+      await dismissToasts()
+
+      archiveHasSkipped = true
+      await browse('/fixture/cleanup-readme.zip')
+      await waitFor(`!!document.querySelector('${archive} ${cleanup}')`)
+      assert.equal(await evaluate(`document.querySelector('${archive} ${cleanup}').disabled`), true)
+      await click(`${archive} button`, 'Cancel')
+      await waitFor(`!document.querySelector('${archive}')`)
+      archiveHasSkipped = false
+
+      await browse('/fixture/cleanup-complete.zip')
+      await waitFor(
+        `!!document.querySelector('${archive} ${cleanup}') && !document.querySelector('${archive} ${cleanup}').disabled`
+      )
+      await capture('import-cleanup-complete-archive')
+      await click(`${archive} button`, 'Import 2 files')
+      await waitFor(`!document.querySelector('${archive}')`)
+      assert.equal(
+        writes.filter((write) => write.path === '/api/mod-files/archive-import').at(-1).data
+          .trashOriginal,
+        true
+      )
+      await dismissToasts()
+      delete settings.trashOriginalsByDefault
+      console.log(
+        'Import cleanup checks passed: off initially, saved default, per-import override, bin failure, cancellation, and partial/full archives.'
+      )
+    }
+    if (process.env.UAC_IMPORT_CLEANUP_SMOKE === '1') {
+      await checkImportCleanup()
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
+    const checkRegistryNotifications = async () => {
+      catalog = [base, addon]
+      const writesBefore = writes.filter((write) => write.path === '/api/protocols').length
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-mod',
+        filePath: '/fixture/Flashlight.pk3',
+        catalogEntry: addon
+      })
+      const card = '[data-testid="mod-download-card"]'
+      await waitFor(`document.querySelector('${card}')?.textContent.includes('Download complete')`)
+      await waitFor(
+        `!!document.querySelector('${card} button:not([aria-label])')`,
+        'Registry mod success notification offers Create Protocol'
+      )
+      await capture('registry-mod-success-notification')
+      await click(`${card} button`, 'Create Protocol')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(selections.at(-1), [addon.id])
+      assert.deepEqual(
+        await evaluate(
+          `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+        ),
+        [base.name, addon.name]
+      )
+
+      // A completed registry notification is replayable after the toast and renderer are gone.
+      await window.loadFile(renderer)
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      await click('button[aria-label="Notifications"]')
+      await waitFor(`!!document.querySelector('[data-testid="notification-history"]')`)
+      await capture('registry-mod-notification-history')
+      await click('[data-testid="notification-history"] button', 'Create Protocol')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(selections.at(-1), [addon.id])
+
+      // Already-catalogued downloads offer the saved entry as well.
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-existing',
+        filePath: '',
+        catalogEntry: addon,
+        alreadyInCatalog: true
+      })
+      await waitFor(`document.querySelector('${card}')?.textContent.includes('Already in catalog')`)
+      const count = selections.length
+      await click(`${card} button`, 'Create Protocol')
+      await waitFor(`!document.querySelector('${card}')`)
+      assert.equal(selections.length, count + 1)
+
+      // Downloaded archives offer extracted records only after import succeeds.
+      await evaluate("location.hash = '/registry'")
+      await waitFor(`!!document.querySelector('iframe[title="UAC Registry"]')`)
+      window.webContents.send('mod-download-status', {
+        state: 'completed',
+        id: 'registry-archive',
+        filePath: '/fixture/registry-pack.zip',
+        registry: { name: 'Registry pack', version: '1.0' }
+      })
+      const archive = '[data-testid="archive-import-dialog"]'
+      await waitFor(`!!document.querySelector('${archive}')`)
+      assert.equal(
+        await evaluate(`!!document.querySelector('[data-testid="create-protocol-notification"]')`),
+        false
+      )
+      await click(`${archive} button`, 'Import 2 files')
+      await waitFor(
+        `!document.querySelector('${archive}') && !!document.querySelector('[data-testid="create-protocol-notification"]')`
+      )
+      await capture('registry-archive-import-notification')
+      await click('[data-testid="create-protocol-notification"]')
+      await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+      assert.deepEqual(
+        selections.at(-1),
+        catalog
+          .filter((file) => ['disk-map', 'disk-music'].includes(file.hashValue))
+          .map((file) => file.id)
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('[data-testid="protocol-file-list"]').textContent.includes('Registry pack')`
+        ),
+        true
+      )
+      assert.equal(writes.filter((write) => write.path === '/api/protocols').length, writesBefore)
+      console.log(
+        'Registry notification checks passed: direct mods, existing entries, downloaded archives, and replay after reload.'
+      )
+    }
+    if (process.env.UAC_REGISTRY_IMPORT_SMOKE === '1') {
+      await checkRegistryNotifications()
+      clearTimeout(deadline)
+      app.exit(0)
+      return
+    }
     await evaluate("location.hash = '/install'")
     await waitFor(
       "[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add files')"
@@ -1073,6 +1419,178 @@ app.whenReady().then(async () => {
       hud.name
     )
 
+    // Catalogue imports offer a separate, explicit handoff using only that import.
+    catalog = [base, addon, hud]
+    await window.loadFile(renderer)
+    await evaluate("location.hash = '/install'")
+    await waitFor(
+      `!!document.querySelector('[role="tab"][value="files"]') || [...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files')`
+    )
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog} [data-row-id="4"]')`)
+    const offer =
+      'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
+    const browseCatalog = async (filePath) => {
+      nextPickerResult = { canceled: false, filePaths: [filePath] }
+      await click(`${modCatalog} .border-dashed`)
+    }
+    const protocolWrites = () => writes.filter((write) => write.path === '/api/protocols').length
+    const savedBeforeOffer = protocolWrites()
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Cancel')
+    await waitFor(`!document.querySelector('${fileDialog}')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+
+    await click(`${modCatalog} [data-row-id="4"] [role="checkbox"]`)
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await fill(`${fileDialog} #add-name`, 'Post-import mod')
+    await fill(`${fileDialog} #add-version`, '4.2')
+    failNextCatalogImport = true
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(`document.body.textContent.includes('Fixture import failure')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!document.querySelector('${fileDialog}') && !!document.querySelector('${offer}')`
+    )
+    const imported = catalog.find((file) => file.hashValue === 'disk-plain')
+    assert.equal(
+      await evaluate(`!!document.querySelector('[data-testid="post-import-protocol-offer"]')`),
+      false,
+      'The separate post-import card is still rendered'
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${offer}').textContent.includes('Post-import mod')`),
+      true
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${offer}').textContent.includes('Minimal HUD')`),
+      false
+    )
+    assert.equal(protocolWrites(), savedBeforeOffer, 'Import saved a protocol without confirmation')
+    assert.equal(
+      await evaluate(`(() => {
+      const notice = document.querySelector('${offer}')
+      return notice.querySelector('[data-testid="create-protocol-notification"]').getBoundingClientRect().top >= notice.firstElementChild.getBoundingClientRect().bottom + 8
+    })()`),
+      true,
+      'Import action squeezes the success message instead of sitting below it'
+    )
+    await capture('post-import-single-notification')
+    // Dismissal leaves the catalogue intact; reusing the file can offer it again.
+    await click(`${offer} [toast-close]`)
+    await waitFor(`!document.querySelector('${offer}')`)
+    const countBeforeDuplicate = catalog.length
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!document.querySelector('${fileDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(catalog.length, countBeforeDuplicate)
+    failNextSelection = true
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.body.textContent.includes('Could not prepare protocol')`)
+    await waitFor(`!document.querySelector('${offer}')`)
+    // The failed action can be retried from notification history after the toast closes.
+    const requestsBeforeOffer = selections.length
+    await click('button[aria-label="Notifications"]')
+    await waitFor(`!!document.querySelector('[data-testid="notification-history"]')`)
+    await click('[data-testid="notification-history"] button', 'Create Protocol')
+    await waitFor(`document.querySelectorAll('${rows}').length === 1`)
+    assert.equal(selections.length, requestsBeforeOffer + 1, 'Offer submitted duplicate handoffs')
+    assert.deepEqual(selections.at(-1), [imported.id])
+    assert.equal(
+      await evaluate(`document.querySelector('${rows} [data-mod-name]').textContent.trim()`),
+      'Post-import mod'
+    )
+    assert.equal(
+      await evaluate(`document.querySelector('${rows}').textContent.includes('(4.2)')`),
+      true
+    )
+    assert.equal(protocolWrites(), savedBeforeOffer, 'Accepting the offer saved a protocol')
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog}')`)
+    assert.equal(await evaluate(`!!document.querySelector('${offer}')`), false)
+
+    // A typed archive path replaces the ordinary dialog and offers all imported files.
+    await browseCatalog('/fixture/plain.pk3')
+    await waitFor(`!!document.querySelector('${fileDialog}')`)
+    await fill(`${fileDialog} #add-file-select`, '/fixture/post-pack.zip')
+    await click(`${fileDialog} button`, 'Add to Catalog')
+    await waitFor(
+      `!!document.querySelector('${archiveDialog}') && !document.querySelector('${fileDialog}')`
+    )
+    await click(`${archiveDialog} button`, 'Import 2 files')
+    await waitFor(
+      `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      2
+    )
+    window.setSize(1000, 720)
+    await waitFor('innerHeight === 720')
+    await capture('post-import-archive-notification')
+    assert.equal(
+      await evaluate(`(() => {
+      const card = document.querySelector('${offer}')
+      return card.scrollWidth <= card.clientWidth && [...card.querySelectorAll('button')].every(button => {
+        const rect = button.getBoundingClientRect()
+        const bounds = card.getBoundingClientRect()
+        return rect.left >= bounds.left && rect.right <= bounds.right
+      })
+    })()`),
+      true,
+      'Post-import controls overflow their card'
+    )
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.querySelectorAll('${rows}').length === 2`)
+    assert.deepEqual(
+      selections.at(-1),
+      catalog
+        .filter((file) => ['disk-map', 'disk-music'].includes(file.hashValue))
+        .map((file) => file.id)
+    )
+    assert.deepEqual(
+      await evaluate(
+        `[...document.querySelectorAll('${rows} [data-mod-name]')].map(element => element.textContent.trim())`
+      ),
+      ['Disk map', 'Disk music']
+    )
+
+    // Import-as-is offers the archive itself, rather than its extracted contents.
+    await click('[role="tab"]', 'Mod Files')
+    await waitFor(`!!document.querySelector('${modCatalog}')`)
+    await browseCatalog('/fixture/as-is.zip')
+    await waitFor(`!!document.querySelector('${archiveDialog}')`)
+    await click(`${archiveDialog} input[type="checkbox"]`)
+    await click(`${archiveDialog} button`, 'Import as-is.zip')
+    await waitFor(
+      `!document.querySelector('${archiveDialog}') && !!document.querySelector('${offer}')`
+    )
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      1
+    )
+    await click(`${offer} button`, 'Create Protocol')
+    await waitFor(`document.querySelectorAll('${rows}').length === 1`)
+    const asIs = catalog.find((file) => file.hashValue === 'disk-archive')
+    assert.deepEqual(selections.at(-1), [asIs.id])
+    assert.equal(protocolWrites(), savedBeforeOffer)
+    window.setSize(1280, 900)
+    await waitFor('innerHeight === 900')
+
+    await checkImportCleanup()
+    await checkRegistryNotifications()
+
     catalog = []
     await window.loadFile(renderer)
     await evaluate("location.hash = '/install'")
@@ -1089,7 +1607,7 @@ app.whenReady().then(async () => {
     )
     assert.equal(errors.length, 0)
     console.log(
-      'Protocol file flow smoke passed: bulk selection across categories/pages/search, a 294-file collection, catalogue-to-protocol handoff, dependency and metadata preservation, stale-selection recovery and retry, shared imports, hash-checked location, and saving without catalogue edits.'
+      'Protocol file flow smoke passed: bulk selection across categories/pages/search, a 294-file collection, catalogue-to-protocol handoff, dependency and metadata preservation, stale-selection recovery and retry, shared imports, hash-checked location, post-import offers for single files and archives, cancellation and dismissal, duplicate-import reuse, failed-handoff retry, and saving without catalogue edits.'
     )
     if (screenshotDirectory) console.log(`Screenshots: ${screenshotDirectory}`)
     clearTimeout(deadline)

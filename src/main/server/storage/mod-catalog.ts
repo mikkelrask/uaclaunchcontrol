@@ -27,6 +27,7 @@ import { resizeImageIfNeeded } from './image-resize'
 
 import { createLogger } from '@shared/logger'
 import { allocateModFileId, mutateCatalog, writeCatalog } from './catalog-persistence'
+import { trashImportSource } from './import-cleanup'
 import {
   getLocalLibraries,
   libraryFilePath,
@@ -444,8 +445,25 @@ export async function writeConfigFileContent(key: string, content: string): Prom
   }
 }
 
-export function addModFileToCatalog(file: Omit<IModFile, 'id'>): Promise<AddModFileResult> {
-  return mutateCatalog(() => addCatalogFile(file))
+export function addModFileToCatalog(
+  file: Omit<IModFile, 'id'>,
+  trashOriginal = false
+): Promise<AddModFileResult> {
+  return mutateCatalog(async () => {
+    const result = await addCatalogFile(file)
+    if (trashOriginal) {
+      result.sourceCleanup = file.storage
+        ? { outcome: 'kept', reason: 'protected' }
+        : result.existing && !result.restored
+          ? { outcome: 'kept', reason: 'not-copied' }
+          : await trashImportSource(
+              file.filePath!,
+              [result.file],
+              await getModFileCatalog({ resolveLinked: false })
+            )
+    }
+    return result
+  })
 }
 
 async function addCatalogFile(file: Omit<IModFile, 'id'>): Promise<AddModFileResult> {

@@ -5,11 +5,14 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useNotifications, markAllRead, type NotificationAction } from '@/lib/notifications'
 import { formatRelativeTime } from '@/lib/utils'
 import { api } from '@/api'
+import { useTranslate } from '@tolgee/react'
+import { createProtocolFromFiles } from '@/lib/install/createProtocolFromFiles'
 
 const ACTION_LABELS: Record<NotificationAction['kind'], string> = {
   'view-crash-log': 'View Log',
   'view-update': 'View Update',
-  'restart-update': 'Restart Now'
+  'restart-update': 'Restart Now',
+  'create-protocol': 'Create Protocol'
 }
 
 function runNotificationAction(action: NotificationAction): void {
@@ -22,6 +25,9 @@ function runNotificationAction(action: NotificationAction): void {
       break
     case 'restart-update':
       api.installUpdate()
+      break
+    case 'create-protocol':
+      void createProtocolFromFiles(action.payload.fileIds)
       break
   }
 }
@@ -37,6 +43,7 @@ interface NotificationsPopoverProps {
  * Opening the tray marks everything currently listed as read.
  */
 export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({ children }) => {
+  const { t } = useTranslate('desktop')
   const [open, setOpen] = useState(false)
   const { notifications, unreadCount } = useNotifications()
 
@@ -50,6 +57,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({ chil
     >
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
+        data-testid="notification-history"
         className="w-[380px] p-0 overflow-hidden bg-app-primary shadow-2xl border-app"
         align="end"
         sideOffset={8}
@@ -95,10 +103,13 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({ chil
                     className="text-[10px] font-semibold text-accent-highlight hover:underline mt-1"
                     onClick={(e) => {
                       e.stopPropagation()
+                      setOpen(false)
                       runNotificationAction(n.action!)
                     }}
                   >
-                    {ACTION_LABELS[n.action.kind]}
+                    {n.action.kind === 'create-protocol'
+                      ? t('catalog.selection.createProtocol', 'Create Protocol')
+                      : ACTION_LABELS[n.action.kind]}
                   </button>
                 )}
               </div>

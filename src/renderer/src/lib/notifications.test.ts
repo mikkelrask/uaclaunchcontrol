@@ -123,6 +123,19 @@ describe('recordNotification filtering', () => {
 })
 
 describe('recordNotification action payload', () => {
+  it('keeps an import success action after the toast closes or the app reloads', async () => {
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    vi.resetModules()
+    const { recordNotification, markRead } = await import('./notifications')
+    const action = { kind: 'create-protocol' as const, payload: { fileIds: [17, 18] } }
+    recordNotification({ id: 'import', title: 'Download complete', description: 'Mod', action })
+    markRead('import')
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0]).toMatchObject({ action, read: true })
+    vi.resetModules()
+    await import('./notifications')
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)[0].action).toEqual(action)
+  })
+
   it('persists an action descriptor through the localStorage round-trip', async () => {
     vi.stubGlobal('localStorage', createMemoryStorage())
     vi.resetModules()

@@ -37,21 +37,24 @@ export function useModDownloads(): UseModDownloadsReturn {
         clearTimeout(dismissTimers.current.get(event.id))
         dismissTimers.current.set(
           event.id,
-          setTimeout(() => {
-            dismissTimers.current.delete(event.id)
-            setDownloads((prev) => {
-              if (!(event.id in prev)) return prev
-              const next = { ...prev }
-              delete next[event.id]
-              return next
-            })
-            setFileNames((prev) => {
-              if (!(event.id in prev)) return prev
-              const next = { ...prev }
-              delete next[event.id]
-              return next
-            })
-          }, TERMINAL_DISMISS_MS)
+          setTimeout(
+            () => {
+              dismissTimers.current.delete(event.id)
+              setDownloads((prev) => {
+                if (!(event.id in prev)) return prev
+                const next = { ...prev }
+                delete next[event.id]
+                return next
+              })
+              setFileNames((prev) => {
+                if (!(event.id in prev)) return prev
+                const next = { ...prev }
+                delete next[event.id]
+                return next
+              })
+            },
+            event.state === 'completed' && event.catalogEntry ? 10000 : TERMINAL_DISMISS_MS
+          )
         )
       }
     })

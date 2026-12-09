@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: IAppSettings = {
   autoUpdateEnabled: true,
   registryLookupEnabled: false,
   showLaunchPreview: true,
+  trashOriginalsByDefault: false,
   uiScale: 100
 }
 

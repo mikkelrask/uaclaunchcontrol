@@ -34,7 +34,11 @@ describe('language settings persistence', () => {
       theme: 'terminal',
       registryUuid: 'keep-me'
     })
-    expect(await core.getSettings()).toMatchObject({ language: 'system', theme: 'terminal' })
+    expect(await core.getSettings()).toMatchObject({
+      language: 'system',
+      theme: 'terminal',
+      trashOriginalsByDefault: false
+    })
   })
 
   it('round trips the saved language while preserving other settings and partial updates', async () => {

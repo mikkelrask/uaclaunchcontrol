@@ -130,7 +130,16 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     handleBrowseConfigFile,
     handleClearConfigFile,
     resetLookupState
-  } = useCatalogAdd({ onChange, catalogFiles, availableRequiredFiles, tryArchiveImport })
+  } = useCatalogAdd({
+    onChange,
+    catalogFiles,
+    availableRequiredFiles,
+    tryArchiveImport
+  })
+
+  useEffect(() => {
+    if (isArchiveModalOpen) setIsAddModalOpen(false)
+  }, [isArchiveModalOpen, setIsAddModalOpen])
 
   const {
     editForm,
@@ -166,12 +175,12 @@ export function CatalogManager({ files, onChange }: CatalogManagerProps): React.
     }
   }, [])
 
-  const handleCreateProtocol = async (): Promise<void> => {
-    if (preparingProtocol.current || deleting.current || selectedIds.length === 0) return
+  const handleCreateProtocol = async (fileIds = selectedIds.map(Number)): Promise<void> => {
+    if (preparingProtocol.current || deleting.current || fileIds.length === 0) return
     preparingProtocol.current = true
     setIsPreparingProtocol(true)
     try {
-      const selection = await api.resolveModFileSelection(selectedIds.map(Number))
+      const selection = await api.resolveModFileSelection(fileIds)
       if (!mounted.current) return
       setSelectedIds([])
       setPendingProtocolFiles(selection)

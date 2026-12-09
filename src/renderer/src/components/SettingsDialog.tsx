@@ -46,6 +46,7 @@ const EMPTY_SETTINGS: IAppSettings = {
   autoUpdateEnabled: true,
   registryLookupEnabled: false,
   showLaunchPreview: true,
+  trashOriginalsByDefault: false,
   customThemeCss: '',
   defaultView: 'grid',
   uiScale: 100
@@ -352,6 +353,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose 
         registryLookupEnabled: settings.registryLookupEnabled,
         registryUuid: settings.registryUuid,
         showLaunchPreview: settings.showLaunchPreview,
+        trashOriginalsByDefault: settings.trashOriginalsByDefault === true,
         customThemeCss: settings.customThemeCss,
         defaultView: settings.defaultView,
         uiScale: settings.uiScale

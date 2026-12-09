@@ -14,12 +14,14 @@ import { sortRequiredModOrder } from '@/lib/catalog/requiredModOrder'
 import type { RequiredModEntry, AddFormState } from '@/lib/catalog/types'
 import type { IModFile, IAppSettings } from '@shared/schema'
 
+import { withProtocolOffer } from '@/components/catalog/importNotification'
 import { createLogger } from '@shared/logger'
 
 const log = createLogger('useCatalogAdd')
 interface UseCatalogAddOptions {
   onChange?: (files: IModFile[]) => void
   onImported?: (files: IModFile[]) => void | Promise<void>
+  offerProtocol?: boolean
   catalogFiles: IModFile[]
   availableRequiredFiles: IModFile[]
   tryArchiveImport: (filePath: string) => Promise<boolean>
@@ -41,6 +43,7 @@ const EMPTY_ADD_FORM: AddFormState = {
 export function useCatalogAdd({
   onChange,
   onImported,
+  offerProtocol = true,
   catalogFiles,
   availableRequiredFiles,
   tryArchiveImport
@@ -135,7 +138,7 @@ export function useCatalogAdd({
     setAddForm(EMPTY_ADD_FORM)
   }
 
-  const handleAddFile = async (): Promise<void> => {
+  const handleAddFile = async (trashOriginal = false): Promise<void> => {
     const { t } = getTranslate('desktop')
 
     if (!addForm.filePath.trim() || isAddingFile) return
@@ -158,16 +161,25 @@ export function useCatalogAdd({
 
       const duplicate = catalogFiles.find((f) => f.hashValue === hashValue)
       if (duplicate && (!duplicate.storage || duplicate.availability === 'available')) {
-        toast({
-          title: 'SYSTEM: already_in_catalog',
-          description: t(
-            'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
-            '"{fileName}" is already in your catalog — nothing was added.',
-            { fileName: String(duplicate.name || duplicate.fileName) }
-          ),
-          variant: 'default'
-        })
-        if (onImported) {
+        toast(
+          withProtocolOffer(
+            {
+              title: 'SYSTEM: already_in_catalog',
+              description: t(
+                'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
+                '"{fileName}" is already in your catalog — nothing was added.',
+                { fileName: String(duplicate.name || duplicate.fileName) }
+              ),
+              variant: 'default'
+            },
+            [duplicate],
+            offerProtocol,
+            trashOriginal
+              ? { outcome: 'kept', reason: duplicate.storage ? 'protected' : 'not-copied' }
+              : undefined
+          )
+        )
+        if (onImported || offerProtocol) {
           await completeImport(duplicate)
         }
         return
@@ -192,40 +204,51 @@ export function useCatalogAdd({
       const {
         file: savedFile,
         existing,
-        restored
-      } = await api.addToCatalog({
-        name: prettyName,
-        filePath: addForm.filePath,
-        fileType,
-        fileName,
-        version: addForm.version,
-        url: addForm.url,
-        hashValue,
-        loadOrder: processedLoadOrder,
-        sidecarOnly: addForm.sidecarOnly,
-        category: addForm.category || undefined,
-        configTemplate: addForm.configTemplate
-          ? {
-              configFile: addForm.configTemplate.configFile,
-              md5Hash: addForm.configTemplate.md5Hash
-            }
-          : undefined
-      })
+        restored,
+        sourceCleanup
+      } = await api.addToCatalog(
+        {
+          name: prettyName,
+          filePath: addForm.filePath,
+          fileType,
+          fileName,
+          version: addForm.version,
+          url: addForm.url,
+          hashValue,
+          loadOrder: processedLoadOrder,
+          sidecarOnly: addForm.sidecarOnly,
+          category: addForm.category || undefined,
+          configTemplate: addForm.configTemplate
+            ? {
+                configFile: addForm.configTemplate.configFile,
+                md5Hash: addForm.configTemplate.md5Hash
+              }
+            : undefined
+        },
+        trashOriginal
+      )
 
       if (existing) {
-        toast({
-          title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
-          description: restored
-            ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
-                name: String(savedFile.name || savedFile.fileName)
-              })
-            : t(
-                'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
-                '"{fileName}" is already in your catalog — nothing was added.',
-                { fileName: String(savedFile.name || savedFile.fileName) }
-              ),
-          variant: 'default'
-        })
+        toast(
+          withProtocolOffer(
+            {
+              title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
+              description: restored
+                ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
+                    name: String(savedFile.name || savedFile.fileName)
+                  })
+                : t(
+                    'catalog.addFlow.isAlreadyInYourCatalogNothingWasAdded',
+                    '"{fileName}" is already in your catalog — nothing was added.',
+                    { fileName: String(savedFile.name || savedFile.fileName) }
+                  ),
+              variant: 'default'
+            },
+            [savedFile],
+            offerProtocol,
+            sourceCleanup
+          )
+        )
         await completeImport(savedFile)
         return
       }
@@ -273,15 +296,6 @@ export function useCatalogAdd({
         }
       }
 
-      toast({
-        title: 'SYSTEM: add_success',
-        description: t(
-          'catalog.addFlow.addedToYourModFileCatalog',
-          'Added "{prettyName}" to your mod file catalog.',
-          { prettyName: String(prettyName) }
-        )
-      })
-
       const result = await dispatchAchievementEvent({
         type: 'MOD_FILE_ADDED',
         count: 1
@@ -294,6 +308,22 @@ export function useCatalogAdd({
           duration: t.duration as 6000 | 8000
         })
       }
+
+      toast(
+        withProtocolOffer(
+          {
+            title: 'SYSTEM: add_success',
+            description: t(
+              'catalog.addFlow.addedToYourModFileCatalog',
+              'Added "{prettyName}" to your mod file catalog.',
+              { prettyName: String(prettyName) }
+            )
+          },
+          [savedFile],
+          offerProtocol,
+          sourceCleanup
+        )
+      )
 
       await completeImport(savedFile)
     } catch (error: unknown) {

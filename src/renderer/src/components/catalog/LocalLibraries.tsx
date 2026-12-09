@@ -8,6 +8,8 @@ import { api } from '@/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useToast } from '@/hooks/use-toast'
+import { withProtocolOffer } from '@/components/catalog/importNotification'
 import {
   Dialog,
   DialogContent,
@@ -24,6 +26,7 @@ interface Props {
 
 export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement {
   const { t } = useTranslate('desktop')
+  const { toast } = useToast()
   const queryClient = useQueryClient()
   const {
     data: libraries = [],
@@ -174,7 +177,7 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
     setBusy(true)
     setError('')
     try {
-      await api.importLibrarySelection(
+      const imported = await api.importLibrarySelection(
         scan.id,
         selected,
         scan.files.some(
@@ -183,6 +186,19 @@ export function LocalLibraries({ catalog, onChange }: Props): React.ReactElement
         )
       )
       await refresh()
+      if (mounted.current)
+        toast(
+          withProtocolOffer(
+            {
+              title: 'SYSTEM: library_linked',
+              description: t(
+                'libraries.added',
+                'Library linked. Your files stay in their original folder.'
+              )
+            },
+            imported
+          )
+        )
       scanId.current = null
       setOpen(false)
       setScan(null)

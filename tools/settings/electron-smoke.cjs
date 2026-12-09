@@ -284,6 +284,13 @@ app
     assert(csp.includes("script-src 'self';"))
     assert(!csp.includes('unsafe-eval'))
     await openSettings()
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[data-testid="trash-originals-default"]').getAttribute('data-state')`
+      ),
+      'unchecked'
+    )
+    await click('[data-testid="trash-originals-default"]')
     await capture('general')
     await selectTab('advanced')
     await waitFor(`!!document.querySelector(${JSON.stringify(`${activePanel} textarea`)})`)
@@ -398,6 +405,7 @@ app
     await click(`${dialog} [data-settings-cancel]`)
     await waitFor(`!document.querySelector(${JSON.stringify(dialog)})`)
     assert.equal(writes.length, 0)
+    assert.equal(settings.trashOriginalsByDefault, undefined, 'Cancel saved the cleanup preference')
     await openSettings()
     await selectTab('source-ports')
     await click(`${listSelector} [data-settings-resource-id="port-27"]`)
@@ -543,11 +551,13 @@ app
     await click(`${editorSelector} [data-settings-default]`)
     await selectTab('general')
     assert.equal(await evaluate(`!!document.querySelector('${dialog} [id$="-language"]')`), false)
+    await click('[data-testid="trash-originals-default"]')
     await click(`${dialog} [data-settings-apply]`)
     await waitFor(
       `!document.querySelector(${JSON.stringify(dialog)}) && document.documentElement.lang === 'en'`
     )
     assert.equal(settings.language, 'da-DK')
+    assert.equal(settings.trashOriginalsByDefault, true)
     assert.equal(settings.defaultSourcePortId, 'port-27')
     assert.equal(settings.sourcePorts[27].name, 'Persisted engine')
     assert.equal(settings.defaultDoomVersionId, 'wad-27')
@@ -555,6 +565,12 @@ app
     assert.equal(versions[27].args, '-iwad "/fixture/wads/Game 28.wad"')
 
     await openSettings()
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[data-testid="trash-originals-default"]').getAttribute('data-state')`
+      ),
+      'checked'
+    )
     await capture('english-general')
     window.setSize(1100, 650)
     await selectTab('source-ports')

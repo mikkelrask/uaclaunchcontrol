@@ -14,6 +14,9 @@ import type { IModFile } from '@shared/schema'
 import type { AddFormState } from '@/lib/catalog/types'
 import type { RequiredModsActions } from '@/lib/catalog/useRequiredModsActions'
 import { ModFileFormFields } from '@/components/catalog/ModFileFormFields'
+import { ImportCleanupCheckbox } from '@/components/catalog/ImportCleanupCheckbox'
+import { useImportCleanup } from '@/hooks/useImportCleanup'
+import { getArchiveExtension } from '@shared/archive'
 
 interface AddFileDialogProps {
   open: boolean
@@ -22,7 +25,7 @@ interface AddFileDialogProps {
   setForm: React.Dispatch<React.SetStateAction<AddFormState>>
   selectableFiles: IModFile[]
   requiredModsActions: RequiredModsActions
-  onAddFile: () => Promise<void>
+  onAddFile: (trashOriginal?: boolean) => Promise<void>
   isSubmitting?: boolean
   confirmLabel?: string
   onBrowseFile: () => Promise<void>
@@ -47,6 +50,7 @@ export function AddFileDialog({
   onClearConfigFile
 }: AddFileDialogProps): React.ReactElement {
   const { t } = useTranslate('desktop')
+  const cleanup = useImportCleanup(open)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -118,6 +122,13 @@ export function AddFileDialog({
             urlLabel={t('catalog.add.urlModdbForum', 'URL (ModDB, forum)')}
             urlPlaceholder="https://www.moddb.com/mods/..."
           />
+          {!getArchiveExtension(form.filePath) && (
+            <ImportCleanupCheckbox
+              checked={cleanup.trashOriginal}
+              onChange={cleanup.setTrashOriginal}
+              disabled={isSubmitting || !cleanup.ready}
+            />
+          )}
         </div>
 
         <DialogFooter className="bg-app-secondary border-t border-app p-4 shrink-0">
@@ -130,8 +141,8 @@ export function AddFileDialog({
             {t('catalog.add.cancel', 'Cancel')}
           </Button>
           <Button
-            onClick={onAddFile}
-            disabled={!form.filePath.trim() || isSubmitting}
+            onClick={() => void onAddFile(cleanup.trashOriginal)}
+            disabled={!form.filePath.trim() || isSubmitting || !cleanup.ready}
             className="bg-accent-highlight"
           >
             {isSubmitting ? (

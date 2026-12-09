@@ -464,12 +464,49 @@ app.whenReady().then(async () => {
       `document.querySelector('${dialog}').textContent.includes('File changed since scanning')`
     )
     assert.equal(libraries.length, 0)
+    assert.equal(
+      await evaluate(
+        `!!document.querySelector('li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])')`
+      ),
+      false
+    )
     await click('[data-testid="import-library"]')
     await waitFor(
       `!document.querySelector('${dialog}') && document.querySelector('[data-library-id="library"]')?.textContent.includes('2 files')`
     )
     assert.equal(catalog.length, 3)
     assert.equal(catalog.filter((file) => file.storage).length, 2)
+    const protocolOffer =
+      'li[data-state="open"][data-swipe-direction]:has([data-testid="create-protocol-notification"])'
+    await waitFor(`!!document.querySelector('${protocolOffer}')`)
+    assert.equal(
+      await evaluate(
+        `JSON.parse(localStorage.getItem('uac:notifications')).find(n => n.action?.kind === 'create-protocol').action.payload.fileIds.length`
+      ),
+      2
+    )
+    assert.equal(
+      writes.some((write) => write.path === '/api/protocols'),
+      false
+    )
+    await capture('post-import-linked-files')
+    await click(`${protocolOffer} button`, 'Create Protocol')
+    await waitFor(
+      `document.querySelectorAll('[data-testid="protocol-file-list"] [data-drag-index]').length === 2`
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[data-testid="protocol-file-list"]').textContent.includes('Known gameplay')`
+      ),
+      false
+    )
+    assert.equal(
+      writes.some((write) => write.path === '/api/protocols'),
+      false
+    )
+    // Reset only the draft; keep the linked catalogue for the existing flow checks.
+    await window.loadFile(renderer)
+    await goCatalog()
     await capture('libraries-linked')
     assert(
       !writes.some((write) => write.path === '/api/mod-files/catalog'),
@@ -561,6 +598,11 @@ app.whenReady().then(async () => {
     await waitFor(`!document.querySelector('${dialog}')`)
     await waitFor(
       `document.querySelector('${catalogSelector} [data-row-id="${selected.id}"]')?.textContent.includes('Registry map set')`
+    )
+    assert.equal(
+      await evaluate(`!!document.querySelector('${protocolOffer}')`),
+      false,
+      'A metadata-only rescan offered a new protocol'
     )
     assert(
       await evaluate(
@@ -946,6 +988,7 @@ app.whenReady().then(async () => {
             'compact 125% layout',
             'root relink',
             'original-safe removal',
+            'post-import offer for linked library files',
             'bulk delete across pages and filters',
             'catalogue-only default and cancellation reset',
             'linked-only bulk delete protection',

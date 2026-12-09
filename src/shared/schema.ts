@@ -124,6 +124,17 @@ export interface AddModFileResult {
   existing: boolean
   /** A missing linked entry was restored using a normal managed import. */
   restored?: boolean
+  sourceCleanup?: SourceCleanupResult
+}
+
+export interface SourceCleanupResult {
+  outcome: 'trashed' | 'kept' | 'failed'
+  reason?: 'protected' | 'not-copied' | 'partial-import' | 'source-changed' | 'unverified'
+}
+
+export interface ArchiveImportResult {
+  files: IModFile[]
+  sourceCleanup?: SourceCleanupResult
 }
 
 /** What happened to an entry's file on disk when it was deleted from the catalogue. */
@@ -242,6 +253,7 @@ export interface IAppSettings {
   registryLookupEnabled?: boolean
   registryUuid?: string
   showLaunchPreview?: boolean
+  trashOriginalsByDefault?: boolean
   customThemeCss?: string
   defaultView?: 'grid' | 'list' | 'detail'
   /** UI text/spacing scale as a percentage of the browser default (100 = 16px root font-size). Independent of Electron's window zoom. */

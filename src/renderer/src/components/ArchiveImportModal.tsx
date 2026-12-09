@@ -31,6 +31,10 @@ import { REGISTRY_API_URL } from '@shared/registry-config'
 import { CATEGORIES } from '@shared/categories'
 import type { ModDownloadRegistryMeta } from '@shared/modDownload'
 import type { IModFile } from '@shared/schema'
+import { withProtocolOffer } from '@/components/catalog/importNotification'
+import { ImportCleanupCheckbox } from '@/components/catalog/ImportCleanupCheckbox'
+import { useImportCleanup } from '@/hooks/useImportCleanup'
+import type { SourceCleanupResult } from '@shared/schema'
 
 export interface ArchiveImportModalProps {
   open: boolean
@@ -38,6 +42,7 @@ export interface ArchiveImportModalProps {
   scanResult: ArchiveScanResult | null
   onImportComplete: (files: IModFile[]) => void | Promise<void>
   confirmLabel?: string
+  offerProtocol?: boolean
   archiveFilePath?: string
   /** Registry metadata of the downloaded archive — pre-fills the import fields. */
   registryMeta?: ModDownloadRegistryMeta
@@ -77,6 +82,7 @@ export function ArchiveImportModal({
   scanResult,
   onImportComplete,
   confirmLabel,
+  offerProtocol = true,
   archiveFilePath,
   registryMeta
 }: ArchiveImportModalProps): React.ReactElement | null {
@@ -91,6 +97,7 @@ export function ArchiveImportModal({
   const [importUrl, setImportUrl] = useState('')
   const [importHash, setImportHash] = useState('')
   const [importCategory, setImportCategory] = useState('')
+  const cleanup = useImportCleanup(open, scanResult?.tempDir)
   const registryCache = useRef<Map<string, IRegistryMod | null>>(new Map())
 
   // ── Registry lookup helpers ──
@@ -295,11 +302,12 @@ export function ArchiveImportModal({
   const handleImport = async (): Promise<void> => {
     const { t } = getTranslate('desktop')
 
-    if (!scanResult) return
+    if (!scanResult || !cleanup.ready) return
     setImporting(true)
 
     try {
       let completedFiles: IModFile[]
+      let sourceCleanup: SourceCleanupResult | undefined
       if (importAsArchive && archiveFilePath) {
         // Import the archive file itself as a single mod
         const fileName = archiveFilePath.split(/[\\/]/).pop() || archiveFilePath
@@ -310,19 +318,24 @@ export function ArchiveImportModal({
         const {
           file: created,
           existing,
-          restored
-        } = await api.addToCatalog({
-          name: importNameValue,
-          filePath: archiveFilePath,
-          fileType,
-          fileName,
-          version: importVersion || '',
-          url: importUrl || '',
-          hashValue: '', // computed from the archive by the server
-          sidecarOnly: false,
-          category: importCategory || undefined
-        })
+          restored,
+          sourceCleanup: archiveCleanup
+        } = await api.addToCatalog(
+          {
+            name: importNameValue,
+            filePath: archiveFilePath,
+            fileType,
+            fileName,
+            version: importVersion || '',
+            url: importUrl || '',
+            hashValue: '', // computed from the archive by the server
+            sidecarOnly: false,
+            category: importCategory || undefined
+          },
+          cleanup.trashOriginal
+        )
         completedFiles = [created]
+        sourceCleanup = archiveCleanup
 
         // Submit to pending registry if appropriate
         const finalHash = created.hashValue || importHash
@@ -338,28 +351,33 @@ export function ArchiveImportModal({
         }
 
         toast(
-          existing
-            ? {
-                title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
-                description: restored
-                  ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
-                      name: String(created.name || created.fileName)
-                    })
-                  : t(
-                      'install.archive.isAlreadyInYourCatalogNothingWasAdded',
-                      '"{fileName}" is already in your catalog — nothing was added.',
-                      { fileName: String(created.name || created.fileName) }
-                    ),
-                variant: 'default'
-              }
-            : {
-                title: 'SYSTEM: archive_accepted',
-                description: t(
-                  'install.archive.addedToCatalog',
-                  '"{importNameValue}" added to catalog.',
-                  { importNameValue: String(importNameValue) }
-                )
-              }
+          withProtocolOffer(
+            existing
+              ? {
+                  title: restored ? 'SYSTEM: file_restored' : 'SYSTEM: already_in_catalog',
+                  description: restored
+                    ? t('libraries.restored', 'Restored "{name}" to your managed mod folder.', {
+                        name: String(created.name || created.fileName)
+                      })
+                    : t(
+                        'install.archive.isAlreadyInYourCatalogNothingWasAdded',
+                        '"{fileName}" is already in your catalog — nothing was added.',
+                        { fileName: String(created.name || created.fileName) }
+                      ),
+                  variant: 'default'
+                }
+              : {
+                  title: 'SYSTEM: archive_accepted',
+                  description: t(
+                    'install.archive.addedToCatalog',
+                    '"{importNameValue}" added to catalog.',
+                    { importNameValue: String(importNameValue) }
+                  )
+                },
+            completedFiles,
+            offerProtocol,
+            sourceCleanup
+          )
         )
       } else {
         // Import individual extracted files
@@ -378,10 +396,13 @@ export function ArchiveImportModal({
           loadOrder: archiveLoadOrder
         }))
 
-        const importedFiles = (await api.archiveImport(
+        const importResult = await api.archiveImport(
           scanResult.tempDir,
-          filesToImport
-        )) as IModFile[]
+          filesToImport,
+          cleanup.trashOriginal && canTrashArchive
+        )
+        const importedFiles = importResult.files
+        sourceCleanup = importResult.sourceCleanup
         completedFiles = importedFiles
 
         // Submit each imported file to pending registry with the shared load order
@@ -402,14 +423,21 @@ export function ArchiveImportModal({
           }
         }
 
-        toast({
-          title: 'SYSTEM: archive_extracted',
-          description: t(
-            'install.archive.importComplete',
-            '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
-            { count: filesToImport.length }
+        toast(
+          withProtocolOffer(
+            {
+              title: 'SYSTEM: archive_extracted',
+              description: t(
+                'install.archive.importComplete',
+                '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
+                { count: filesToImport.length }
+              )
+            },
+            completedFiles,
+            offerProtocol,
+            sourceCleanup
           )
-        })
+        )
       }
 
       await onImportComplete(completedFiles)
@@ -426,6 +454,11 @@ export function ArchiveImportModal({
   }
 
   const supportedCount = fileMeta.filter((m) => m.enabled).length
+  const canTrashArchive =
+    supportedCount > 0 &&
+    supportedCount === fileMeta.length &&
+    !scanResult?.skipped.length &&
+    !scanResult?.batFiles
   const skippedCount = scanResult?.skipped?.length ?? 0
   const batName = scanResult?.batFiles?.fileName
   const archiveBaseName = (archiveFilePath || '').split(/[\\/]/).pop() || ''
@@ -741,6 +774,15 @@ export function ArchiveImportModal({
           )}
         </div>
 
+        <div className="px-4 pb-4 shrink-0">
+          <ImportCleanupCheckbox
+            checked={cleanup.trashOriginal}
+            onChange={cleanup.setTrashOriginal}
+            disabled={importing || !cleanup.ready}
+            partial={!importAsArchive && !canTrashArchive}
+          />
+        </div>
+
         {/* ── Footer ── */}
         <DialogFooter className="bg-app-secondary border-t border-app p-4 shrink-0">
           <div className="flex justify-between w-full">
@@ -754,7 +796,9 @@ export function ArchiveImportModal({
             </Button>
             <Button
               onClick={handleImport}
-              disabled={importing || (importAsArchive ? false : supportedCount === 0)}
+              disabled={
+                importing || !cleanup.ready || (importAsArchive ? false : supportedCount === 0)
+              }
               className="bg-accent-highlight hover:opacity-90 text-white"
             >
               <Upload className="w-4 h-4 mr-2" />
