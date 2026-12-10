@@ -6,13 +6,29 @@ const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const root = path.resolve(__dirname, '../..')
-const renderer = path.join(root, 'out/renderer/index.html')
+const renderer = process.env.UAC_PROTOCOLS_RENDERER || path.join(root, 'out/renderer/index.html')
+if (process.env.UAC_CONFIGS_REQUIRE_REACT_DEV) {
+  const assets = path.join(path.dirname(renderer), 'assets')
+  assert(
+    fs
+      .readdirSync(assets)
+      .some(
+        (name) =>
+          name.endsWith('.js') &&
+          fs
+            .readFileSync(path.join(assets, name), 'utf8')
+            .includes('A component is changing an uncontrolled input')
+      ),
+    'This check requires the React development runtime'
+  )
+}
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-configs-electron-'))
 const screenshotDirectory = process.env.UAC_PROTOCOLS_SCREENSHOT_DIR
 app.setPath('userData', profile)
 app.disableHardwareAcceleration()
 const deadline = setTimeout(() => app.exit(1), 120000)
 let window
+const inputWarnings = []
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function evaluate(expression) {
   try {
@@ -422,6 +438,10 @@ app.whenReady().then(async () => {
         preload: path.join(root, 'out/preload/index.js')
       }
     })
+    window.webContents.on('console-message', (details) => {
+      if (/changing an (uncontrolled|controlled) input/.test(details.message))
+        inputWarnings.push(details.message)
+    })
     window.webContents.on('render-process-gone', (_event, details) => errors.push(details))
     await installPage()
     assert(
@@ -580,7 +600,9 @@ app.whenReady().then(async () => {
       'Template changes replaced an existing protocol config'
     )
     assert.equal(contents.get(workingFile), 'mouse3=bundled-custom')
-    // Drop the exact downloaded JSON document back into the real install form.
+    // Include a cover path so dropping the document also prefills the optional cover input.
+    exported.game.screenshotPath = '/fixture/cover.png'
+    // Drop the downloaded JSON document back into the real install form.
     for (const extension of ['uac-protocol', 'json']) {
       settings.defaultSourcePortId = extension === 'json' ? 'uz-old' : 'uz-new'
       await installPage()
@@ -654,6 +676,14 @@ app.whenReady().then(async () => {
         contents.get(launches.at(-1).protocol.protocolConfig.configFile),
         'mouse3=bundled-custom',
         'Tuned settings did not survive file export/drop/Test round trip'
+      )
+      await waitFor(
+        `document.querySelector('input[name="screenshotPath"]').value === '/fixture/cover.png'`
+      )
+      assert.deepEqual(
+        inputWarnings,
+        [],
+        'Import changed an input between controlled and uncontrolled'
       )
       assert.equal(
         launches.at(-1).protocol.sourcePortId,

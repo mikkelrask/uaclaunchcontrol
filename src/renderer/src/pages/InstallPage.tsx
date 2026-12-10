@@ -132,6 +132,7 @@ export const InstallPage: React.FC = () => {
       doomVersionId: '',
       sourcePortId: defaultPortId,
       saveDirectory: '',
+      screenshotPath: '',
       launchParameters: '',
       configChoice: { kind: 'auto' },
       configTemplates: []
