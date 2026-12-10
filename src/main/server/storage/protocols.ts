@@ -13,6 +13,7 @@ import { resolveLinkedFile } from './library-paths'
 import { storedModFile } from './catalog-persistence'
 import { withConfigReferences } from './config-drafts'
 import { storedConfigPath } from './config-file-path'
+import { isGeneratedSaveDirectory, suggestSaveDirectory } from './protocol-names'
 
 const log = createLogger('storage/protocols')
 /** Enrich each file in a protocol with catalogue metadata (url, name, version). */
@@ -47,12 +48,16 @@ export async function resolveProtocolFiles(files: IModFile[]): Promise<IModFile[
   }
 }
 
-export function saveProtocol(protocolData: IProtocol & { files: IModFile[] }): Promise<IProtocol> {
-  return withConfigReferences(() => saveProtocolWithReferences(protocolData))
+export function saveProtocol(
+  protocolData: IProtocol & { files: IModFile[] },
+  draftId?: string
+): Promise<IProtocol> {
+  return withConfigReferences(() => saveProtocolWithReferences(protocolData, draftId))
 }
 
 async function saveProtocolWithReferences(
-  protocolData: IProtocol & { files: IModFile[] }
+  protocolData: IProtocol & { files: IModFile[] },
+  draftId?: string
 ): Promise<IProtocol> {
   // Ensure doomVersionId is always a string
   if (protocolData.doomVersionId !== undefined) {
@@ -63,6 +68,25 @@ async function saveProtocolWithReferences(
     const settings = await getSettings()
     const targetDir = settings.modsDirectory ? resolvePath(settings.modsDirectory) : MODS_DIR
     const filePath = path.join(targetDir, `${protocolData.id}.json`)
+
+    if (
+      !(await fs.pathExists(filePath)) &&
+      isGeneratedSaveDirectory(
+        protocolData.title || protocolData.name,
+        protocolData.saveDirectory || '',
+        settings.savegamesPath
+      )
+    ) {
+      const directory = await suggestSaveDirectory(
+        protocolData.title || protocolData.name,
+        draftId,
+        settings
+      )
+      protocolData.saveDirectory = path.relative(
+        resolvePath(settings.savegamesPath || ''),
+        directory
+      )
+    }
 
     for (const file of protocolData.files) {
       if (!file.hashValue && file.filePath) {

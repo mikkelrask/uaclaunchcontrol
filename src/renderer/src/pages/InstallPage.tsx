@@ -20,6 +20,7 @@ import { api } from '@/api'
 import { formSchema } from '@/lib/install/schema'
 import { useProtocolConfig } from '@/hooks/useProtocolConfig'
 import { useConfigDraft } from '@/hooks/useConfigDraft'
+import { useProtocolSaveDirectory } from '@/hooks/useProtocolSaveDirectory'
 import { ProtocolConfigControl } from '@/components/ProtocolConfigControl'
 import { useFileReorder } from '@/hooks/useFileReorder'
 import { useJsonDrop } from '@/lib/install/useJsonDrop'
@@ -236,6 +237,8 @@ export const InstallPage: React.FC = () => {
       })
   }, [versions, settings, form, toast, setFiles, t, draftId])
 
+  const saveDirectory = useProtocolSaveDirectory(form, settings.savegamesPath, draftId)
+
   // Compute launch command preview
   const watchedSourcePortId = form.watch('sourcePortId')
   const watchedDoomVersionId = form.watch('doomVersionId')
@@ -246,6 +249,7 @@ export const InstallPage: React.FC = () => {
   const configTemplates = form.watch('configTemplates')
   const config = useProtocolConfig({
     protocolId: pendingProtocolId,
+    title: form.watch('title'),
     draftId,
     choice: configChoice,
     files,
@@ -313,7 +317,7 @@ export const InstallPage: React.FC = () => {
     mutationFn: (data: {
       protocol: Omit<IProtocol, 'id'>
       files: Omit<IModFile, 'id' | 'modId'>[]
-    }) => api.createProtocol(data.protocol, data.files),
+    }) => api.createProtocol(data.protocol, data.files, draftId),
     onSuccess: async () => {
       toast({
         title: 'SYSTEM: params_accepted',
@@ -452,11 +456,28 @@ export const InstallPage: React.FC = () => {
       hashValue: file.hashValue || ''
     }))
 
-    const finalSaveDir = data.saveDirectory || settings?.savegamesPath || ''
+    let selectedSaveDir: string
+    try {
+      selectedSaveDir = await saveDirectory.prepare()
+    } catch (error) {
+      toast({
+        title: t('install.directory.failed', 'Could not choose a save folder'),
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive'
+      })
+      return
+    }
+    const finalSaveDir = selectedSaveDir || settings?.savegamesPath || ''
     // Strip parent directory from saveDirectory if it starts with the default path
     let relativeSaveDir = finalSaveDir
-    if (settings?.savegamesPath && finalSaveDir.startsWith(settings.savegamesPath)) {
-      relativeSaveDir = finalSaveDir.replace(settings.savegamesPath, '').replace(/^[\\/]/, '')
+    const saveRoot = settings?.savegamesPath?.replace(/[\\/]+$/, '')
+    if (
+      saveRoot &&
+      (finalSaveDir === saveRoot ||
+        finalSaveDir.startsWith(`${saveRoot}/`) ||
+        finalSaveDir.startsWith(`${saveRoot}\\`))
+    ) {
+      relativeSaveDir = finalSaveDir.slice(saveRoot.length).replace(/^[\\/]/, '')
     }
 
     // Generated up front (not here) so a fresh config can be created against
@@ -587,9 +608,10 @@ export const InstallPage: React.FC = () => {
                     onSubmit={onSubmit}
                     handleFilesChange={handleFilesChange}
                     configControl={configControl}
-                    configError={config.error}
-                    isPreparingConfig={config.isPreparing}
+                    configError={config.error || saveDirectory.error}
+                    isPreparingConfig={config.isPreparing || saveDirectory.isPending}
                     onTest={async () => {
+                      await saveDirectory.prepare()
                       const values = form.getValues()
                       const protocolConfig = await config.prepare()
                       await api.testLaunch(

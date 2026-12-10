@@ -428,14 +428,24 @@ export const api = {
     return handleApiResponse<{ success: boolean }>(response)
   },
 
+  suggestSaveDirectory: async (title: string, draftId: string): Promise<string> => {
+    const response = await fetch(`${API_BASE}/api/protocols/save-directory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, draftId })
+    })
+    return (await handleApiResponse<{ saveDirectory: string }>(response)).saveDirectory
+  },
+
   createProtocol: async (
     protocol: InsertProtocol,
-    files: Omit<IModFile, 'id' | 'modId'>[] = []
+    files: Omit<IModFile, 'id' | 'modId'>[] = [],
+    draftId?: string
   ): Promise<IProtocol> => {
     const response = await fetch(`${API_BASE}/api/protocols`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocol, files })
+      body: JSON.stringify({ protocol, files, draftId })
     })
     return handleApiResponse<IProtocol>(response)
   },
@@ -791,12 +801,13 @@ export const api = {
     protocolId: string,
     sourcePortId: string,
     choice: import('@shared/protocol-config').ConfigChoice,
-    draftId?: string
+    draftId?: string,
+    title?: string
   ): Promise<import('@shared/schema').ModProtocolConfig> => {
     const response = await fetch(`${API_BASE}/api/configs/prepare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocolId, sourcePortId, choice, draftId })
+      body: JSON.stringify({ protocolId, sourcePortId, choice, draftId, title })
     })
     return handleApiResponse(response)
   },

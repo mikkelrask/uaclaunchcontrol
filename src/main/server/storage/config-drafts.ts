@@ -6,6 +6,8 @@ import { storedConfigPath } from './config-file-path'
 import { resolvePath } from './core'
 import { isConfigInUse, onConfigIdle } from '../services/configSessions'
 import { createLogger } from '@shared/logger'
+import { protocolFileSlug } from '@shared/slug'
+import { releaseSaveDirectoryDraft } from './protocol-names'
 
 const log = createLogger('config-drafts')
 const manifestPath = path.join(CFGS_DIR, '.draft-configs.json')
@@ -45,25 +47,55 @@ export function writeDraftConfig<T>(
   draftId: string | undefined,
   write: () => Promise<T>
 ): Promise<T> {
+  return withConfigReferences(() => writeTrackedConfig(fileName, draftId, write))
+}
+
+async function writeTrackedConfig<T>(
+  fileName: string,
+  draftId: string | undefined,
+  write: () => Promise<T>
+): Promise<T> {
+  if (draftId) validateDraftId(draftId)
+  const manifest = await readManifest()
+  const file = storedConfigPath(fileName)
+  const existed = await fs.pathExists(file)
+  const tracked = Object.values(manifest.drafts).some((draft) => draft.files.includes(fileName))
+  const result = await write()
+  if (draftId && (!existed || tracked)) {
+    const draft = (manifest.drafts[draftId] ||= { files: [], released: released.has(draftId) })
+    if (!draft.files.includes(fileName)) draft.files.push(fileName)
+    await writeManifest(manifest)
+    if (draft.released) await collect(manifest)
+  } else if (!draftId && tracked) {
+    // A catalogue upload makes the template permanent even if another form imported it first.
+    for (const draft of Object.values(manifest.drafts))
+      draft.files = draft.files.filter((name) => name !== fileName)
+    await writeManifest(manifest)
+  }
+  return result
+}
+
+export function createDraftConfig(
+  title: string,
+  ext: string,
+  draftId: string | undefined,
+  write: (file: string) => Promise<void>
+): Promise<string> {
   return withConfigReferences(async () => {
-    if (draftId) validateDraftId(draftId)
-    const manifest = await readManifest()
-    const file = storedConfigPath(fileName)
-    const existed = await fs.pathExists(file)
-    const tracked = Object.values(manifest.drafts).some((draft) => draft.files.includes(fileName))
-    const result = await write()
-    if (draftId && (!existed || tracked)) {
-      const draft = (manifest.drafts[draftId] ||= { files: [], released: released.has(draftId) })
-      if (!draft.files.includes(fileName)) draft.files.push(fileName)
-      await writeManifest(manifest)
-      if (draft.released) await collect(manifest)
-    } else if (!draftId && tracked) {
-      // A catalogue upload makes the template permanent even if another form imported it first.
-      for (const draft of Object.values(manifest.drafts))
-        draft.files = draft.files.filter((name) => name !== fileName)
-      await writeManifest(manifest)
+    await fs.ensureDir(CFGS_DIR)
+    const slug = protocolFileSlug(title)
+    const taken = new Set(
+      (await fs.readdir(CFGS_DIR)).map((name) => path.parse(name).name.toLowerCase())
+    )
+    for (const ref of await references()) {
+      if (/\.(ini|cfg|conf|json)$/i.test(ref)) taken.add(path.parse(ref).name.toLowerCase())
     }
-    return result
+    let name = slug,
+      suffix = 0
+    while (taken.has(name)) name = `${slug}-${++suffix}`
+    const fileName = `${name}${ext}`
+    await writeTrackedConfig(fileName, draftId, () => write(storedConfigPath(fileName)))
+    return fileName
   })
 }
 
@@ -144,6 +176,7 @@ export function releaseConfigDraft(draftId: string) {
   validateDraftId(draftId)
   released.add(draftId)
   return withConfigReferences(async () => {
+    releaseSaveDirectoryDraft(draftId)
     const manifest = await readManifest()
     if (manifest.drafts[draftId]) manifest.drafts[draftId].released = true
     await writeManifest(manifest)

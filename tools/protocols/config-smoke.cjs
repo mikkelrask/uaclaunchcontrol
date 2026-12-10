@@ -180,7 +180,7 @@ const catalog = [
 let pickerResult = { canceled: true, filePaths: [] }
 let failSnapshot = false
 let failPrepare = true
-let revision = 0
+
 let saved
 const catalogSaves = [],
   preparations = [],
@@ -203,6 +203,7 @@ async function chooseConfig(choice) {
   await click(`[role="option"][data-config-choice="${choice}"]`)
   await waitFor(`!document.querySelector('[role="listbox"]')`)
 }
+const directoryClaims = new Map()
 const releases = []
 let capturedEditor = false
 async function installPage() {
@@ -311,8 +312,30 @@ app.whenReady().then(async () => {
       else if (url.pathname === '/api/dialog/open') {
         result = pickerResult
         pickerResult = { canceled: true, filePaths: [] }
+      } else if (url.pathname === '/api/protocols/save-directory') {
+        const slug =
+          body.title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/(^-|-$)/g, '') || 'protocol'
+        const key = body.draftId + ':' + slug
+        let directory = directoryClaims.get(key)
+        if (!directory) {
+          const used = new Set([
+            '/fixture/saves/dark-hawk-down',
+            ...directoryClaims.values(),
+            saved?.saveDirectory ? '/fixture/saves/' + saved.saveDirectory : ''
+          ])
+          directory = '/fixture/saves/' + slug
+          let suffix = 0
+          while (used.has(directory)) directory = '/fixture/saves/' + slug + '-' + ++suffix
+          directoryClaims.set(key, directory)
+        }
+        result = { saveDirectory: directory }
       } else if (url.pathname === '/api/configs/drafts/release') {
         releases.push(body.draftId)
+        for (const key of directoryClaims.keys())
+          if (key.startsWith(body.draftId + ':')) directoryClaims.delete(key)
         result = { removed: 0, deferred: 0 }
       } else if (url.pathname === '/api/configs/upload') {
         result = { hash: 'imported', configFile: 'imported.ini' }
@@ -326,7 +349,13 @@ app.whenReady().then(async () => {
               'No current source port config was found. Use Import config to choose your settings file, or start fresh.'
           }
         } else {
-          const configFile = `${body.protocolId}-revision-${++revision}.ini`
+          const slug = (body.title || 'protocol')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/(^-|-$)/g, '')
+          let configFile = slug + '.ini',
+            suffix = 0
+          while (contents.has(configFile)) configFile = slug + '-' + ++suffix + '.ini'
           contents.set(
             configFile,
             body.choice.kind === 'template' ? contents.get(`${body.choice.templateHash}.ini`) : ''
@@ -447,6 +476,7 @@ app.whenReady().then(async () => {
     await waitFor(`document.body.textContent.includes('Game launched')`)
     assert.equal(launches.length, 1)
     const tested = launches.at(-1).protocol.protocolConfig.configFile
+    assert.equal(tested, 'config-smoke-protocol.ini')
     contents.set(tested, 'mouse3=teleport-custom')
     await click('button', 'Create Protocol')
     await waitFor("location.hash === '#/'")
@@ -602,6 +632,10 @@ app.whenReady().then(async () => {
         `document.querySelector('[data-testid="protocol-advanced-settings"]').textContent.includes('UZDoom (5.0.3)')`,
         'Import selects the exported UZDoom version rather than the first installed/default version'
       )
+      await waitFor(
+        `document.querySelector('input[name="saveDirectory"]').value === '/fixture/saves/config-smoke-protocol-1'`,
+        'Imported protocol gets a separate save folder'
+      )
       await chooseConfig('current')
       await waitFor(
         `document.querySelector('[data-testid="included-config-status"]').textContent.includes('Using your own settings')`
@@ -627,6 +661,31 @@ app.whenReady().then(async () => {
         'Import ignored the exported source port version'
       )
     }
+    await installPage()
+    await fill('input[name="title"]', 'Dark Hawk Down')
+    await waitFor(
+      `document.querySelector('input[name="saveDirectory"]').value === '/fixture/saves/dark-hawk-down-1'`
+    )
+    await fill('input[name="saveDirectory"]', '/fixture/custom-saves')
+    await fill('input[name="title"]', 'New title')
+    await pause(250)
+    assert.equal(
+      await evaluate(`document.querySelector('input[name="saveDirectory"]').value`),
+      '/fixture/custom-saves',
+      'Title changes overwrite an explicitly selected save folder'
+    )
+    await click('button', 'Test')
+    await waitFor(`document.body.textContent.includes('Game launched')`)
+    assert.equal(launches.at(-1).protocol.saveDirectory, '/fixture/custom-saves')
+    assert.equal(
+      launches.at(-1).protocol.protocolConfig,
+      undefined,
+      'Shared settings created a private config'
+    )
+    assert(
+      preparations.every((request) => typeof request.title === 'string' && request.draftId),
+      'Private config preparations must receive the title and draft owner'
+    )
     settings.showLaunchPreview = false
     await installPage()
     assert.equal(

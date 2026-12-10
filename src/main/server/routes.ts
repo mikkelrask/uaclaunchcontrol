@@ -22,6 +22,7 @@ import { modFileDeletionSchema } from '@shared/mod-file-deletion'
 import { configChoiceSchema } from '@shared/protocol-config'
 import { prepareProtocolConfig, snapshotProtocolConfig } from './storage/protocol-configs'
 import { releaseConfigDraft, writeDraftConfig } from './storage/config-drafts'
+import { suggestSaveDirectory } from './storage/protocol-names'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -219,6 +220,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   )
 
   // === Protocols API ===
+  app.post(
+    '/api/protocols/save-directory',
+    wrapRoute(async (req, res) => {
+      const { title, draftId } = z
+        .object({ title: z.string().min(1), draftId: z.string().regex(/^[\w-]{1,128}$/) })
+        .parse(req.body)
+      return res.json({ saveDirectory: await suggestSaveDirectory(title, draftId) })
+    }, '/api/protocols/save-directory')
+  )
   app.get(
     '/api/protocols',
     wrapRoute(async (req, res) => {
@@ -268,7 +278,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Missing required protocol properties' })
       }
 
-      const saved = await gameService.saveProtocol(protocol, files)
+      const draftId = z
+        .string()
+        .regex(/^[\w-]{1,128}$/)
+        .optional()
+        .parse(req.body.draftId)
+      const saved = await gameService.saveProtocol(protocol, files, draftId)
       if (!saved)
         throw new Error('Could not save protocol. Your configuration has not been applied.')
       return res.status(201).json(saved)
@@ -597,6 +612,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const request = z
         .object({
           protocolId: z.string().min(1),
+          title: z.string().optional(),
           sourcePortId: z.string().min(1),
           draftId: z
             .string()
@@ -610,7 +626,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           request.protocolId,
           request.sourcePortId,
           request.choice,
-          request.draftId
+          request.draftId,
+          request.title
         )
       )
     }, '/api/configs/prepare')
@@ -704,9 +721,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             .optional()
         })
         .parse(req.body)
-      await writeDraftConfig(configFile, draftId, () =>
-        fs.copy(resolved, destPath, { overwrite: false })
-      )
+      await writeDraftConfig(configFile, draftId, async () => {
+        if (await fs.pathExists(destPath)) {
+          if ((await storage.computeFileHash(destPath)) !== hash)
+            throw new Error(
+              'A stored config already uses this name with different contents. The existing config was kept.'
+            )
+          return
+        }
+        await fs.copy(resolved, destPath, { overwrite: false, errorOnExist: true })
+      })
 
       debug(`Uploaded config file: ${filePath} -> ${destPath} (hash: ${hash})`)
 

@@ -131,6 +131,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     files,
     templates: configTemplates,
     sourcePort: selectedPort,
+    title: protocol.title || protocol.name,
     existingConfig: protocol.protocolConfig
   })
   const prepareProtocol = async (): Promise<IProtocol> => {

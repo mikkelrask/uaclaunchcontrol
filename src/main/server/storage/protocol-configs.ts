@@ -1,14 +1,14 @@
 import fs from 'fs-extra'
 import path from 'path'
 import os from 'os'
-import { randomUUID, createHash } from 'crypto'
+import { createHash } from 'crypto'
 import type { ConfigChoice } from '@shared/protocol-config'
 import type { ISourcePort, ModProtocolConfig } from '@shared/schema'
 import { CFGS_DIR } from './paths'
 import { getSettings, resolvePath } from './core'
 import { storedConfigPath } from './config-file-path'
 export { storedConfigPath } from './config-file-path'
-import { writeDraftConfig } from './config-drafts'
+import { createDraftConfig } from './config-drafts'
 import { isConfigInUse } from '../services/configSessions'
 
 /** Conservative discovery: ambiguity is an error, never a guess at the user's settings. */
@@ -62,7 +62,8 @@ export async function prepareProtocolConfig(
   protocolId: string,
   sourcePortId: string,
   choice: ConfigChoice,
-  draftId?: string
+  draftId?: string,
+  title?: string
 ): Promise<ModProtocolConfig> {
   if (!/^[\w-]+$/.test(protocolId)) throw new Error('Invalid protocol ID')
   const settings = await getSettings()
@@ -96,12 +97,9 @@ export async function prepareProtocolConfig(
     throw new Error('Choose a private configuration starting point.')
   // Every preparation is a new revision. Neither templates nor saved working copies are overwritten.
   const ext = source ? path.extname(source) : '.ini'
-  const configFile = `${protocolId}-${randomUUID()}${ext}`
-  await fs.ensureDir(CFGS_DIR)
-  await writeDraftConfig(configFile, draftId, async () => {
-    if (source)
-      await fs.copy(source, storedConfigPath(configFile), { overwrite: false, errorOnExist: true })
-    else await fs.writeFile(storedConfigPath(configFile), '', { flag: 'wx' })
+  const configFile = await createDraftConfig(title || 'Protocol', ext, draftId, async (file) => {
+    if (source) await fs.copy(source, file, { overwrite: false, errorOnExist: true })
+    else await fs.writeFile(file, '', { flag: 'wx' })
   })
   return {
     configFile,

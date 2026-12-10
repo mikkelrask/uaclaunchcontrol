@@ -2,7 +2,6 @@ import { useTranslate } from '@tolgee/react'
 import React, { useState } from 'react'
 import type { UseMutationResult } from '@tanstack/react-query'
 import type { IModFile, IAppSettings, IDoomVersion, IProtocol } from '@shared/schema'
-import { deriveSaveDirectory } from '@/lib/install/saveDirectory'
 import { api } from '@/api'
 import {
   Form,
@@ -126,20 +125,6 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                       placeholder={t('install.configuration.iEBrutalDoom', "I.e. 'Brutal Doom'")}
                       className="bg-app-primary border-app"
                       {...field}
-                      onChange={(e) => {
-                        const currentTitle = e.target.value
-                        field.onChange(currentTitle)
-
-                        form.setValue(
-                          'saveDirectory',
-                          deriveSaveDirectory(
-                            currentTitle,
-                            form.getValues('saveDirectory') || '',
-                            settings.savegamesPath
-                          ),
-                          { shouldValidate: true, shouldDirty: true }
-                        )
-                      }}
                     />
                   </FormControl>
                   <FormMessage />

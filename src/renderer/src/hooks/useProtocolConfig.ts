@@ -5,6 +5,7 @@ import type { IModFile, ISourcePort, ModConfigTemplate, ModProtocolConfig } from
 
 interface Options {
   protocolId: string
+  title?: string
   draftId?: string
   choice: ConfigChoice
   files: Pick<IModFile, 'name' | 'fileName' | 'configTemplate'>[]
@@ -16,6 +17,7 @@ interface Options {
 /** Test, save and opening a draft all use the same working copy. */
 export function useProtocolConfig({
   protocolId,
+  title,
   draftId,
   choice,
   files,
@@ -61,7 +63,7 @@ export function useProtocolConfig({
     try {
       let pending = copies.current.get(key)
       if (!pending) {
-        pending = api.prepareProtocolConfig(protocolId, sourcePort.id, resolved, draftId)
+        pending = api.prepareProtocolConfig(protocolId, sourcePort.id, resolved, draftId, title)
         copies.current.set(key, pending)
       }
       const config = await pending

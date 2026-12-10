@@ -856,6 +856,7 @@
   "config.layout.privateHelp": "A private working copy keeps changes within this protocol.",
   "config.layout.multiple": "Choose one starting template. Other templates are not applied.",
   "config.layout.replaceHelp": "Replaces on save. Your previous config can be restored.",
+  "install.directory.failed": "Could not choose a save folder",
   "config.preview.pending": "The private config argument will appear once its working copy is prepared.",
   "config.layout.pending": "Created when you test or save. Use Open config to edit it first.",
   "config.layout.installAdvanced": "Advanced — base WAD, source port, config and launch options",

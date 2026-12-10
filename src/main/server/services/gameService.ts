@@ -24,7 +24,11 @@ export class GameService {
     return { protocol: { ...protocol, files: files || [] }, files: files || [] }
   }
 
-  async saveProtocol(protocol: IProtocol, files: IModFile[]): Promise<IProtocol | undefined> {
+  async saveProtocol(
+    protocol: IProtocol,
+    files: IModFile[],
+    draftId?: string
+  ): Promise<IProtocol | undefined> {
     try {
       if (!protocol.id) {
         protocol.id = Date.now().toString()
@@ -36,7 +40,7 @@ export class GameService {
         files: files || []
       }
 
-      const saved = await storage.saveProtocol(dataToSave)
+      const saved = await storage.saveProtocol(dataToSave, draftId)
       return saved
     } catch (error: unknown) {
       log.error(`Error saving protocol ${protocol.id}:`, error)

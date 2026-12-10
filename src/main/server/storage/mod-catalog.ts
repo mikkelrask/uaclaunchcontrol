@@ -449,9 +449,16 @@ export async function writeConfigFileContent(
       throw new Error('Unsupported configuration format')
     const filePath = findConfigFile(key) ?? storedConfigPath(`${key}${ext}`)
     await fs.ensureDir(CFGS_DIR)
-    await writeDraftConfig(path.basename(filePath), draftId, () =>
-      fs.writeFile(filePath, content, 'utf-8')
-    )
+    await writeDraftConfig(path.basename(filePath), draftId, async () => {
+      if (await fs.pathExists(filePath)) {
+        if ((await fs.readFile(filePath, 'utf-8')) !== content)
+          throw new Error(
+            'A stored config already uses this name with different contents. The existing config was kept.'
+          )
+        return
+      }
+      await fs.writeFile(filePath, content, { encoding: 'utf-8', flag: 'wx' })
+    })
     debug(`Wrote config file: ${filePath}`)
     return key
   } catch (error: unknown) {
