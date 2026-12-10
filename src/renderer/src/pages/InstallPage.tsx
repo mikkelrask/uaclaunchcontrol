@@ -19,6 +19,7 @@ import { CatalogManager } from '@/components/CatalogManager'
 import { api } from '@/api'
 import { formSchema } from '@/lib/install/schema'
 import { useProtocolConfig } from '@/hooks/useProtocolConfig'
+import { useConfigDraft } from '@/hooks/useConfigDraft'
 import { ProtocolConfigControl } from '@/components/ProtocolConfigControl'
 import { useFileReorder } from '@/hooks/useFileReorder'
 import { useJsonDrop } from '@/lib/install/useJsonDrop'
@@ -74,6 +75,7 @@ export const InstallPage: React.FC = () => {
   // navigation back to '/', so a fresh value is naturally generated again
   // next time this page is visited.
   const [pendingProtocolId] = useState(() => Date.now().toString())
+  const draftId = useConfigDraft()
 
   // Fetch doom versions
   const { data: versions = [] } = useQuery<IDoomVersion[]>({
@@ -186,6 +188,7 @@ export const InstallPage: React.FC = () => {
     const pending = consumePendingProtocolImport()
     if (!pending) return
     void applyModpackImport(pending, {
+      draftId,
       form,
       versions,
       settings: settings as IAppSettings,
@@ -231,7 +234,7 @@ export const InstallPage: React.FC = () => {
           variant: 'destructive'
         })
       })
-  }, [versions, settings, form, toast, setFiles, t])
+  }, [versions, settings, form, toast, setFiles, t, draftId])
 
   // Compute launch command preview
   const watchedSourcePortId = form.watch('sourcePortId')
@@ -243,6 +246,7 @@ export const InstallPage: React.FC = () => {
   const configTemplates = form.watch('configTemplates')
   const config = useProtocolConfig({
     protocolId: pendingProtocolId,
+    draftId,
     choice: configChoice,
     files,
     templates: configTemplates,
@@ -250,9 +254,11 @@ export const InstallPage: React.FC = () => {
   })
   const configControl = (
     <ProtocolConfigControl
+      draftId={draftId}
       choice={configChoice}
       resolved={config.resolved}
       candidates={config.candidates}
+      includedConfigHash={form.watch('includedConfig')?.hash}
       sourcePortFamily={settings.sourcePorts?.find((p) => p.id === watchedSourcePortId)?.family}
       activeConfig={config.activeConfig}
       error={config.error}
@@ -274,7 +280,6 @@ export const InstallPage: React.FC = () => {
   )
 
   const launchCommand = useMemo(() => {
-    if (config.error || (config.resolved.kind !== 'shared' && !config.activeConfig)) return ''
     const sp = (settings as IAppSettings)?.sourcePorts?.find((p) => p.id === watchedSourcePortId)
     const dv = versions.find((v) => v.id === watchedDoomVersionId)
 
@@ -294,8 +299,6 @@ export const InstallPage: React.FC = () => {
     })
   }, [
     config.activeConfig,
-    config.error,
-    config.resolved.kind,
     watchedSourcePortId,
     watchedDoomVersionId,
     watchedSaveDir,
@@ -370,6 +373,7 @@ export const InstallPage: React.FC = () => {
 
   const wadImport = useWadImport(settings as IAppSettings, toast)
   const jsonDrop = useJsonDrop({
+    draftId,
     form,
     versions,
     settings: settings as IAppSettings,
@@ -531,6 +535,7 @@ export const InstallPage: React.FC = () => {
                 ? 'border-accent-highlight border-4 ring-2 ring-accent-highlight/30'
                 : ''
             }`}
+            data-testid="protocol-drop-target"
             onDrop={jsonDrop.handleJsonDrop}
             onDragOver={jsonDrop.handleJsonDragOver}
             onDragLeave={jsonDrop.handleJsonDragLeave}
@@ -576,6 +581,7 @@ export const InstallPage: React.FC = () => {
                       handleDragEnd
                     }}
                     launchCommand={launchCommand}
+                    pendingConfig={config.resolved.kind !== 'shared' && !config.activeConfig}
                     createMutation={createMutation}
                     toast={toast}
                     onSubmit={onSubmit}

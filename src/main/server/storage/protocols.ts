@@ -11,6 +11,8 @@ import { getModFileCatalog } from './mod-catalog'
 import { createLogger } from '@shared/logger'
 import { resolveLinkedFile } from './library-paths'
 import { storedModFile } from './catalog-persistence'
+import { withConfigReferences } from './config-drafts'
+import { storedConfigPath } from './config-file-path'
 
 const log = createLogger('storage/protocols')
 /** Enrich each file in a protocol with catalogue metadata (url, name, version). */
@@ -45,7 +47,11 @@ export async function resolveProtocolFiles(files: IModFile[]): Promise<IModFile[
   }
 }
 
-export async function saveProtocol(
+export function saveProtocol(protocolData: IProtocol & { files: IModFile[] }): Promise<IProtocol> {
+  return withConfigReferences(() => saveProtocolWithReferences(protocolData))
+}
+
+async function saveProtocolWithReferences(
   protocolData: IProtocol & { files: IModFile[] }
 ): Promise<IProtocol> {
   // Ensure doomVersionId is always a string
@@ -64,11 +70,20 @@ export async function saveProtocol(
       }
     }
 
+    if (
+      protocolData.protocolConfig &&
+      !(await fs.pathExists(storedConfigPath(protocolData.protocolConfig.configFile)))
+    )
+      throw new Error(
+        'The draft config is no longer available. Import or prepare it again before saving.'
+      )
+    const temporary = `${filePath}.tmp`
     await fs.writeJSON(
-      filePath,
+      temporary,
       { ...protocolData, files: protocolData.files.map(storedModFile) },
       { spaces: 2 }
     )
+    await fs.rename(temporary, filePath)
     const protocol = { ...protocolData }
     delete (protocol as Record<string, unknown>).files
     return protocol as IProtocol

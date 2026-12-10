@@ -6,12 +6,10 @@ import type { ConfigChoice } from '@shared/protocol-config'
 import type { ISourcePort, ModProtocolConfig } from '@shared/schema'
 import { CFGS_DIR } from './paths'
 import { getSettings, resolvePath } from './core'
-
-export function storedConfigPath(fileName: string): string {
-  if (!fileName || !/^[\w.-]+\.(ini|cfg|conf|json)$/i.test(fileName) || fileName.includes('..'))
-    throw new Error('Invalid configuration filename')
-  return path.join(CFGS_DIR, fileName)
-}
+import { storedConfigPath } from './config-file-path'
+export { storedConfigPath } from './config-file-path'
+import { writeDraftConfig } from './config-drafts'
+import { isConfigInUse } from '../services/configSessions'
 
 /** Conservative discovery: ambiguity is an error, never a guess at the user's settings. */
 export async function currentConfigPaths(port: ISourcePort): Promise<string[]> {
@@ -63,7 +61,8 @@ export async function currentConfigPaths(port: ISourcePort): Promise<string[]> {
 export async function prepareProtocolConfig(
   protocolId: string,
   sourcePortId: string,
-  choice: ConfigChoice
+  choice: ConfigChoice,
+  draftId?: string
 ): Promise<ModProtocolConfig> {
   if (!/^[\w-]+$/.test(protocolId)) throw new Error('Invalid protocol ID')
   const settings = await getSettings()
@@ -99,9 +98,11 @@ export async function prepareProtocolConfig(
   const ext = source ? path.extname(source) : '.ini'
   const configFile = `${protocolId}-${randomUUID()}${ext}`
   await fs.ensureDir(CFGS_DIR)
-  if (source)
-    await fs.copy(source, storedConfigPath(configFile), { overwrite: false, errorOnExist: true })
-  else await fs.writeFile(storedConfigPath(configFile), '', { flag: 'wx' })
+  await writeDraftConfig(configFile, draftId, async () => {
+    if (source)
+      await fs.copy(source, storedConfigPath(configFile), { overwrite: false, errorOnExist: true })
+    else await fs.writeFile(storedConfigPath(configFile), '', { flag: 'wx' })
+  })
   return {
     configFile,
     source: choice.kind,
@@ -113,7 +114,15 @@ export async function prepareProtocolConfig(
 
 export async function snapshotProtocolConfig(configFile: string) {
   const file = storedConfigPath(configFile)
+  const checkStopped = (): void => {
+    if (isConfigInUse(file))
+      throw new Error(
+        'Close the game before exporting this protocol so its latest settings can be saved.'
+      )
+  }
+  checkStopped()
   const content = await fs.readFile(file, 'utf8')
+  checkStopped()
   const hash = createHash('md5').update(content).digest('hex')
   return { hash, content, fileName: configFile }
 }

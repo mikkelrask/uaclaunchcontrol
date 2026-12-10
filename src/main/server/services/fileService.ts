@@ -5,6 +5,7 @@ import { Stats, createWriteStream, type WriteStream } from 'fs'
 import { BrowserWindow } from 'electron'
 import { logFilePathFor } from '../storage'
 import { matchGameplayEvent } from './gameplayWatchers'
+import { trackConfigSession } from './configSessions'
 
 import { createLogger } from '@shared/logger'
 const log = createLogger('fileService')
@@ -105,6 +106,7 @@ export class FileService {
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe']
         })
+        trackConfigSession(args, proc)
 
         const finish = (result: boolean): void => {
           if (settled) return

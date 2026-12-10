@@ -15,10 +15,12 @@ import type { ConfigCandidate, ConfigChoice } from '@shared/protocol-config'
 import type { ModConfigTemplate, ModProtocolConfig, SourcePortFamily } from '@shared/schema'
 
 interface Props {
+  draftId?: string
   choice: ConfigChoice
   resolved: ConfigChoice
   onChange: (choice: ConfigChoice) => void
   candidates: ConfigCandidate[]
+  includedConfigHash?: string
   sourcePortFamily?: SourcePortFamily
   activeConfig?: ModProtocolConfig
   hasExistingConfig?: boolean
@@ -30,10 +32,12 @@ interface Props {
 }
 
 export function ProtocolConfigControl({
+  draftId,
   choice,
   resolved,
   onChange,
   candidates,
+  includedConfigHash,
   sourcePortFamily,
   activeConfig,
   hasExistingConfig,
@@ -118,10 +122,27 @@ export function ProtocolConfigControl({
                 !!candidate.sourcePortFamily && candidate.sourcePortFamily !== sourcePortFamily
               }
             >
-              {candidate.name || candidate.originalFileName || candidate.suppliedBy.join(', ')}
-              {' ('}
-              {candidate.suppliedBy.join(', ')}
-              {') — '}
+              {candidate.md5Hash === includedConfigHash
+                ? t('protocol.share.includedChoice', 'Included settings: {name}', {
+                    name:
+                      candidate.name ||
+                      candidate.originalFileName ||
+                      candidate.suppliedBy.join(', ')
+                  })
+                : candidate.name || candidate.originalFileName || candidate.suppliedBy.join(', ')}
+              {candidate.md5Hash !== includedConfigHash &&
+                (candidate.name || candidate.originalFileName) &&
+                !candidate.suppliedBy.includes(
+                  candidate.name || candidate.originalFileName || ''
+                ) && (
+                  <>
+                    {' '}
+                    {' ('}
+                    {candidate.suppliedBy.join(', ')}
+                    {')'}
+                  </>
+                )}
+              {' — '}
               {candidate.sourcePortFamily ||
                 t('config.choice.unknownPort', 'Source port unspecified')}
             </SelectItem>
@@ -134,14 +155,17 @@ export function ProtocolConfigControl({
           </SelectItem>
         </SelectContent>
       </Select>
-      {candidates.length > 1 && !error && resolved.kind !== 'keep' && (
-        <p className="text-xs text-app-muted">
-          {t(
-            'config.layout.multiple',
-            'Choose one starting template. Other templates are not applied.'
-          )}
-        </p>
-      )}
+      {candidates.length > 1 &&
+        !error &&
+        resolved.kind !== 'keep' &&
+        (!includedConfigHash || resolved.templateHash !== includedConfigHash) && (
+          <p className="text-xs text-app-muted">
+            {t(
+              'config.layout.multiple',
+              'Choose one starting template. Other templates are not applied.'
+            )}
+          </p>
+        )}
       {hasExistingConfig && resolved.kind !== 'keep' && (
         <p className="text-xs text-app-muted">
           {t(
@@ -193,7 +217,7 @@ export function ProtocolConfigControl({
                 })
                 if (result.canceled || !result.filePaths[0]) return
                 const originalFileName = result.filePaths[0].split(/[\\/]/).pop()!
-                const upload = await api.uploadConfigFile(result.filePaths[0])
+                const upload = await api.uploadConfigFile(result.filePaths[0], draftId)
                 const template = {
                   configFile: upload.configFile,
                   md5Hash: upload.hash,

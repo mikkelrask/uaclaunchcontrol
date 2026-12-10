@@ -121,9 +121,24 @@ const settings = {
   wadFilesDirectory: '/fixture/wads',
   savegamesPath: '/fixture/saves',
   configPath: '/fixture/uac',
-  defaultSourcePortId: 'gz',
+  defaultSourcePortId: 'uz-new',
   defaultDoomVersionId: 'doom2',
-  sourcePorts: [{ id: 'gz', name: 'GZDoom', family: 'gzdoom', executablePath: '/fixture/gzdoom' }],
+  sourcePorts: [
+    {
+      id: 'uz-old',
+      name: 'UZDoom (4.14.3)',
+      family: 'uzdoom',
+      version: '4.14.3',
+      executablePath: '/fixture/old-uzdoom'
+    },
+    {
+      id: 'uz-new',
+      name: 'UZDoom (5.0.3)',
+      family: 'uzdoom',
+      version: '5.0.3',
+      executablePath: '/fixture/new-uzdoom'
+    }
+  ],
   registryLookupEnabled: false,
   autoUpdateEnabled: false,
   showLaunchPreview: true,
@@ -144,7 +159,7 @@ const catalog = [
       md5Hash: 'combat-config',
       configFile: 'combat-config.ini',
       name: 'Combat controls',
-      sourcePortFamily: 'gzdoom'
+      sourcePortFamily: 'uzdoom'
     }
   },
   {
@@ -158,11 +173,12 @@ const catalog = [
       md5Hash: 'teleport-config',
       configFile: 'teleport-config.ini',
       name: 'Teleport controls',
-      sourcePortFamily: 'gzdoom'
+      sourcePortFamily: 'uzdoom'
     }
   }
 ]
 let pickerResult = { canceled: true, filePaths: [] }
+let failSnapshot = false
 let failPrepare = true
 let revision = 0
 let saved
@@ -187,6 +203,7 @@ async function chooseConfig(choice) {
   await click(`[role="option"][data-config-choice="${choice}"]`)
   await waitFor(`!document.querySelector('[role="listbox"]')`)
 }
+const releases = []
 let capturedEditor = false
 async function installPage() {
   await window.loadFile(renderer)
@@ -212,6 +229,9 @@ async function installPage() {
   )
 }
 async function editProtocol() {
+  await waitFor(
+    `[...document.querySelectorAll('button')].some(el => el.textContent.trim() === 'ADJUST')`
+  )
   await evaluate(
     `[...document.querySelectorAll('button')].find(el => el.textContent.trim() === 'ADJUST').click()`
   )
@@ -225,8 +245,8 @@ async function editProtocol() {
   )
   assert.equal(
     await evaluate(`!!document.querySelector('[role="dialog"] code')`),
-    false,
-    'Command preview clutters the default editor'
+    settings.showLaunchPreview !== false,
+    'Editor preview must respect the setting even with Advanced collapsed'
   )
   if (!capturedEditor) {
     await evaluate(`document.querySelectorAll('[toast-close]').forEach(element => element.click())`)
@@ -291,6 +311,9 @@ app.whenReady().then(async () => {
       else if (url.pathname === '/api/dialog/open') {
         result = pickerResult
         pickerResult = { canceled: true, filePaths: [] }
+      } else if (url.pathname === '/api/configs/drafts/release') {
+        releases.push(body.draftId)
+        result = { removed: 0, deferred: 0 }
       } else if (url.pathname === '/api/configs/upload') {
         result = { hash: 'imported', configFile: 'imported.ini' }
         contents.set('imported.ini', 'mouse3=bundled')
@@ -312,17 +335,27 @@ app.whenReady().then(async () => {
             configFile,
             source: body.choice.kind,
             sourceName: body.choice.sourceName,
-            sourcePortFamily: 'gzdoom',
+            sourcePortFamily: 'uzdoom',
             ...(body.choice.templateHash ? { templateHash: body.choice.templateHash } : {})
           }
         }
-      } else if (url.pathname === '/api/configs/snapshot')
-        result = {
-          hash: 'working-snapshot',
-          content: contents.get(body.configFile),
-          fileName: body.configFile
-        }
-      else if (url.pathname.startsWith('/api/configs/') && request.method === 'GET')
+      } else if (url.pathname === '/api/configs/snapshot') {
+        if (failSnapshot) {
+          status = 500
+          result = {
+            message:
+              'Close the game before exporting this protocol so its latest settings can be saved.'
+          }
+        } else
+          result = {
+            hash: 'working-snapshot',
+            content: contents.get(body.configFile),
+            fileName: body.configFile
+          }
+      } else if (url.pathname.startsWith('/api/configs/') && request.method === 'POST') {
+        contents.set(`${url.pathname.split('/').pop()}.ini`, body.content)
+        result = { success: true }
+      } else if (url.pathname.startsWith('/api/configs/') && request.method === 'GET')
         result = { content: contents.get(`${url.pathname.split('/').pop()}.ini`) }
       else if (url.pathname === '/api/protocols/test-launch') {
         launches.push(body)
@@ -364,8 +397,24 @@ app.whenReady().then(async () => {
     await installPage()
     assert(
       (await evaluate(`document.querySelector('${configPanel}').textContent`)).includes(
-        'Private copy of my source port settings'
+        'Use shared source port settings'
       )
+    )
+    assert(
+      !(
+        await evaluate(
+          `document.querySelector('[data-testid="launch-command-preview"] code').textContent`
+        )
+      ).includes('-config')
+    )
+    await chooseConfig('current')
+    assert(await evaluate(`!!document.querySelector('[data-testid="launch-command-preview"]')`))
+    assert(
+      !(
+        await evaluate(
+          `document.querySelector('[data-testid="launch-command-preview"] code').textContent`
+        )
+      ).includes('-config')
     )
     await click('button', 'Test')
     await waitFor(`document.body.textContent.includes('No current source port config was found')`)
@@ -389,6 +438,10 @@ app.whenReady().then(async () => {
     await click('button', 'Create Protocol')
     await pause(150)
     assert.equal(saves.length, 0, 'Ambiguous templates silently created a protocol')
+    assert(
+      await evaluate(`!!document.querySelector('[data-testid="launch-command-preview"] code')`),
+      'Missing preview while config selection has an error'
+    )
     await chooseConfig('template:teleport-config')
     await click('button', 'Test')
     await waitFor(`document.body.textContent.includes('Game launched')`)
@@ -403,6 +456,7 @@ app.whenReady().then(async () => {
       'Save discarded settings changed during Test'
     )
     assert.equal(contents.get('teleport-config.ini'), 'mouse3=teleport')
+    assert(releases.length > 0, 'Abandoned forms did not release their draft configs')
 
     await editProtocol()
     await chooseConfig('fresh')
@@ -444,14 +498,31 @@ app.whenReady().then(async () => {
     await evaluate(`(() => {
       const original = URL.createObjectURL
       URL.createObjectURL = (blob) => { window.exportedBlob = blob; return original(blob) }
-      HTMLAnchorElement.prototype.click = function () {}
+      HTMLAnchorElement.prototype.click = function () { window.exportedFileName = this.download }
     })()`)
+    failSnapshot = true
     await click('[data-testid="protocol-more-actions"]')
-    await click('[role="menuitem"]', 'Export JSON')
+    await click('[role="menuitem"]', 'Export protocol…')
+    await waitFor(`document.body.textContent.includes('Close the game before exporting')`)
+    assert.equal(
+      await evaluate('!!window.exportedBlob'),
+      false,
+      'Failed settings export still downloaded a protocol'
+    )
+    failSnapshot = false
+    await click('[data-testid="protocol-more-actions"]')
+    await click('[role="menuitem"]', 'Export protocol…')
     await waitFor('!!window.exportedBlob')
     const exported = await evaluate('window.exportedBlob.text().then(JSON.parse)')
     assert.equal(exported.configs['working-snapshot'].content, 'mouse3=bundled-custom')
     assert.equal(exported.game.protocolConfig.templateHash, 'working-snapshot')
+    assert.equal(await evaluate('window.exportedFileName'), 'config-smoke-protocol.uac-protocol')
+    assert.equal(exported.game.sourcePortVersion, '5.0.3')
+    assert.equal(
+      Object.keys(exported.configs).length,
+      1,
+      'Export included starter templates instead of only active settings'
+    )
     await evaluate(`document.querySelector('${configPanel}').scrollIntoView({ block: 'center' })`)
     await capture('config-protocol-editor')
     await key('Escape')
@@ -467,6 +538,7 @@ app.whenReady().then(async () => {
     await fill('#edit-template-name', 'Combat config for Zandronum')
     await click('#edit-template-port')
     await click('[role="option"]', 'zandronum')
+    await waitFor(`!document.querySelector('[role="listbox"]')`)
     await capture('config-catalogue-template')
     await click('[role="dialog"] button', 'Save Changes')
     await waitFor(`!document.querySelector('[role="dialog"]')`)
@@ -478,6 +550,102 @@ app.whenReady().then(async () => {
       'Template changes replaced an existing protocol config'
     )
     assert.equal(contents.get(workingFile), 'mouse3=bundled-custom')
+    // Drop the exact downloaded JSON document back into the real install form.
+    for (const extension of ['uac-protocol', 'json']) {
+      settings.defaultSourcePortId = extension === 'json' ? 'uz-old' : 'uz-new'
+      await installPage()
+      await click('[data-testid="protocol-advanced-toggle"]')
+      const serialized = JSON.stringify(exported)
+      await evaluate(`(() => {
+        const transfer = new DataTransfer()
+        transfer.items.add(new File([${JSON.stringify(serialized)}], ${JSON.stringify('tuned.' + extension)}, { type: 'application/json' }))
+        const target = document.querySelector('[data-testid="protocol-drop-target"]')
+        target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+        target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      })()`)
+      await waitFor(
+        `document.querySelector('[data-testid="included-config-status"]')?.textContent.includes('Included settings selected')`
+      )
+      assert.equal(
+        await evaluate(`!!document.querySelector('[role="dialog"]')`),
+        false,
+        'Protocol drop introduced a modal'
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('[data-testid="protocol-advanced-toggle"]').getAttribute('aria-expanded')`
+        ),
+        'false',
+        'Drop forced Advanced open'
+      )
+      assert.equal(
+        await evaluate(`document.querySelector('input[name="title"]').value`),
+        exported.game.title
+      )
+      if (extension === 'uac-protocol') {
+        window.setSize(820, 680)
+        await waitFor('innerHeight === 680')
+        await waitFor(
+          `(() => { const card = document.querySelector('[data-testid="protocol-drop-target"]'); return card.scrollWidth <= card.clientWidth })()`,
+          'Imported protocol fits narrow window'
+        )
+        await capture('protocol-import-narrow')
+        window.setSize(1280, 900)
+        await waitFor('innerHeight === 900')
+      }
+      await capture('protocol-import-collapsed')
+      await click('[data-testid="protocol-advanced-toggle"]')
+      await waitFor(
+        `document.querySelector('${configPanel} [role="combobox"]').textContent.includes('Included settings:')`
+      )
+      await waitFor(
+        `document.querySelector('[data-testid="protocol-advanced-settings"]').textContent.includes('UZDoom (5.0.3)')`,
+        'Import selects the exported UZDoom version rather than the first installed/default version'
+      )
+      await chooseConfig('current')
+      await waitFor(
+        `document.querySelector('[data-testid="included-config-status"]').textContent.includes('Using your own settings')`
+      )
+      await chooseConfig('template:working-snapshot')
+      await waitFor(
+        `document.querySelector('[data-testid="included-config-status"]').textContent.includes('Included settings selected')`
+      )
+      await evaluate(
+        `document.querySelector('[data-testid="included-config-info"]').scrollIntoView({ block: 'center' })`
+      )
+      await capture('protocol-import-advanced')
+      await click('button', 'Test')
+      await waitFor(`document.body.textContent.includes('Game launched')`)
+      assert.equal(
+        contents.get(launches.at(-1).protocol.protocolConfig.configFile),
+        'mouse3=bundled-custom',
+        'Tuned settings did not survive file export/drop/Test round trip'
+      )
+      assert.equal(
+        launches.at(-1).protocol.sourcePortId,
+        'uz-new',
+        'Import ignored the exported source port version'
+      )
+    }
+    settings.showLaunchPreview = false
+    await installPage()
+    assert.equal(
+      await evaluate(`!!document.querySelector('[data-testid="launch-command-preview"]')`),
+      false,
+      'Disabled Install preview is visible'
+    )
+    await evaluate("location.hash = '/'")
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'ADJUST')`
+    )
+    await editProtocol()
+    assert.equal(
+      await evaluate(
+        `!!document.querySelector('[role="dialog"] [data-testid="launch-command-preview"]')`
+      ),
+      false,
+      'Disabled editor preview is visible'
+    )
     assert.equal(errors.length, 0)
     console.log(
       'Config smoke passed: collapsed Advanced defaults, responsive editor layout, failed-copy protection, multiple-template selection, Test/Save reuse, cancellation, replacement/history restore, standalone import and working-copy export.'

@@ -43,6 +43,7 @@ export interface ConfigurationTabProps {
   files: IModFile[]
   fileReorder: FileReorderHandlers
   launchCommand: string
+  pendingConfig?: boolean
   createMutation: UseMutationResult<
     IProtocol,
     Error,
@@ -71,6 +72,7 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
   files,
   fileReorder,
   launchCommand,
+  pendingConfig,
   createMutation,
   toast,
   onSubmit,
@@ -83,6 +85,13 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
   const { t } = useTranslate('desktop')
 
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const sourcePortNotice = form.watch('sourcePortNotice')
+  const includedConfig = form.watch('includedConfig')
+  const configChoice = form.watch('configChoice')
+  const usesIncludedConfig =
+    !!includedConfig &&
+    configChoice?.kind === 'template' &&
+    configChoice.templateHash === includedConfig.hash
 
   return (
     <Form {...form}>
@@ -248,15 +257,25 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
             onClick={() => setAdvancedOpen((open) => !open)}
             className="w-full flex items-center justify-between gap-3 px-4 py-3 text-xs uppercase tracking-widest text-app-muted font-mono font-bold hover:text-app-primary hover:bg-app-hover transition-colors"
           >
-            <span>
+            <span className="min-w-0 flex-1 text-left">
               {t(
                 'config.layout.installAdvanced',
                 'Advanced — base WAD, source port, config and launch options'
               )}
             </span>
-            {configError && (
+            {(configError || sourcePortNotice) && (
               <span className="ml-auto text-xs text-red-400">
                 {t('config.layout.attention', 'Configuration needs attention')}
+              </span>
+            )}
+            {!configError && !sourcePortNotice && includedConfig && (
+              <span
+                data-testid="included-config-status"
+                className="ml-auto max-w-40 lg:max-w-none shrink-0 text-right text-xs normal-case tracking-normal text-app-secondary"
+              >
+                {usesIncludedConfig
+                  ? t('protocol.share.includedSelected', 'Included settings selected')
+                  : t('protocol.share.ownSettings', 'Using your own settings')}
               </span>
             )}
             <ChevronDown
@@ -330,7 +349,10 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                       <FormControl>
                         <Combobox
                           value={field.value}
-                          onValueChange={field.onChange}
+                          onValueChange={(value) => {
+                            field.onChange(value)
+                            form.setValue('sourcePortNotice', undefined)
+                          }}
                           options={(settings?.sourcePorts || [])
                             .filter((p) => !p.ignored)
                             .map((p) => ({
@@ -345,6 +367,15 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                           className="w-full bg-app-primary border-app"
                         />
                       </FormControl>
+                      {sourcePortNotice && (
+                        <p
+                          role="alert"
+                          data-testid="source-port-notice"
+                          className="text-xs text-red-400"
+                        >
+                          {sourcePortNotice}
+                        </p>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -403,6 +434,28 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                   )}
                 />
               </div>
+              {includedConfig && (
+                <div
+                  data-testid="included-config-info"
+                  className="space-y-1 border-t border-app pt-3"
+                >
+                  <p className="text-sm text-app-primary">
+                    {t(
+                      'protocol.share.reviewSettings',
+                      'This protocol includes the creator’s settings. Choose another config below if you prefer your own.'
+                    )}
+                  </p>
+                  {includedConfig.sourcePortFamily && (
+                    <p className="text-xs text-app-muted">
+                      {t('protocol.share.createdWith', 'Created with {port}', {
+                        port: [includedConfig.sourcePortFamily, includedConfig.sourcePortVersion]
+                          .filter(Boolean)
+                          .join(' ')
+                      })}
+                    </p>
+                  )}
+                </div>
+              )}
               {configControl}
             </div>
           )}
@@ -414,6 +467,7 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
 
         <LaunchCommandPreview
           launchCommand={launchCommand}
+          pendingConfig={pendingConfig}
           showPreview={settings?.showLaunchPreview}
         />
 

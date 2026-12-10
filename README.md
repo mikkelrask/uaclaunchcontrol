@@ -29,7 +29,7 @@ Choose a base game and source port per protocol, review the final load order, an
 
 Browse the [UAC Registry](https://uac-soft.online/reference/uac-registry/) for mods and protocols. Optional exact-file metadata lookup can enrich imports and linked-library rescans while preserving manual edits. Contributions carry metadata and a persistent random installation identifier; lookup and submissions respect the saved opt-out setting.
 
-[Export and import protocols](https://uac-soft.online/guides/sharing-protocols/) as JSON to recreate a setup with matching files. Exports contain ordered references, available URLs, and readable config/artwork data; mod binaries, IWADs and engine executables are acquired separately.
+[Export and import protocols](https://uac-soft.online/guides/sharing-protocols/) as readable `.uac-protocol` JSON files. Exports include ordered file references, available URLs, artwork, source-port version and the protocol’s active private config with its saved mod settings. Close the game before exporting so settings are up to date. Drop a protocol file onto the Install page to prefill it; included settings are selected by default and can be changed under **Advanced**. Legacy `.json` exports still import. Mod binaries, IWADs and engine executables are acquired separately.
 
 The guided tour helps with first-time engine and base-game setup. [Keyboard shortcuts](https://uac-soft.online/reference/keyboard-shortcuts/) keep navigation quick while the app is focused.
 

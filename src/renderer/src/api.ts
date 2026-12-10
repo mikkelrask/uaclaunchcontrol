@@ -790,14 +790,25 @@ export const api = {
   prepareProtocolConfig: async (
     protocolId: string,
     sourcePortId: string,
-    choice: import('@shared/protocol-config').ConfigChoice
+    choice: import('@shared/protocol-config').ConfigChoice,
+    draftId?: string
   ): Promise<import('@shared/schema').ModProtocolConfig> => {
     const response = await fetch(`${API_BASE}/api/configs/prepare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocolId, sourcePortId, choice })
+      body: JSON.stringify({ protocolId, sourcePortId, choice, draftId })
     })
     return handleApiResponse(response)
+  },
+
+  releaseConfigDraft: async (draftId: string): Promise<void> => {
+    const response = await fetch(`${API_BASE}/api/configs/drafts/release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftId }),
+      keepalive: true
+    })
+    await handleApiResponse(response)
   },
 
   snapshotProtocolConfig: async (
@@ -816,11 +827,14 @@ export const api = {
   },
 
   /** Upload a config file: hash it, copy to cfgs dir, return metadata. */
-  uploadConfigFile: async (filePath: string): Promise<{ hash: string; configFile: string }> => {
+  uploadConfigFile: async (
+    filePath: string,
+    draftId?: string
+  ): Promise<{ hash: string; configFile: string }> => {
     const response = await fetch(`${API_BASE}/api/configs/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath })
+      body: JSON.stringify({ filePath, draftId })
     })
     return handleApiResponse(response)
   },
@@ -859,11 +873,16 @@ export const api = {
   },
 
   /** Write a config file content (for import reconstruction). */
-  writeConfigContent: async (key: string, content: string, fileName?: string): Promise<void> => {
+  writeConfigContent: async (
+    key: string,
+    content: string,
+    fileName?: string,
+    draftId?: string
+  ): Promise<void> => {
     const response = await fetch(`${API_BASE}/api/configs/${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, content, fileName })
+      body: JSON.stringify({ key, content, fileName, draftId })
     })
     await handleApiResponse<void>(response)
   }

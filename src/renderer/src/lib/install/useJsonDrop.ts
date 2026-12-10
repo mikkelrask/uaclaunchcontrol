@@ -8,7 +8,7 @@ import { createLogger } from '@shared/logger'
 const log = createLogger('install/useJsonDrop')
 import { parseBatContent, resolveRelativePaths, deriveFileType } from '@/lib/install/parsers'
 import type { formSchema } from '@/lib/install/schema'
-import type { UacModpackImport } from '@/lib/install/types'
+import { isProtocolFileName, parseProtocolDocument } from './protocolDocument'
 import {
   applyModpackImport,
   matchSourcePort,
@@ -26,6 +26,7 @@ export interface JsonDropHandlers {
 }
 
 interface UseJsonDropOptions {
+  draftId?: string
   form: UseFormReturn<z.infer<typeof formSchema>>
   versions: IDoomVersion[]
   settings: IAppSettings
@@ -95,9 +96,15 @@ async function importFromBatFile(
 
   // Populate form
   form.setValue('title', droppedFile.name.replace(/\.bat$/i, ''))
+  form.setValue('sourcePortNotice', undefined)
 
   const ports: ISourcePort[] = settings?.sourcePorts || []
-  const matchedPort = matchSourcePort(parsed.sourcePortFamily, ports)
+  const matchedPort = matchSourcePort(
+    parsed.sourcePortFamily,
+    ports,
+    undefined,
+    settings.defaultSourcePortId
+  )
   if (matchedPort) form.setValue('sourcePortId', matchedPort.id)
 
   const matchedVersion = matchDoomVersion(parsed.iwad, versions)
@@ -145,34 +152,20 @@ async function importFromJsonFile(
   versions: IDoomVersion[],
   settings: IAppSettings,
   setFiles: React.Dispatch<React.SetStateAction<IModFile[]>>,
-  toast: ToastLike
+  toast: ToastLike,
+  draftId?: string
 ): Promise<void> {
-  const { t } = getTranslate('desktop')
+  const importData = parseProtocolDocument(await droppedFile.text())
 
-  const text = await droppedFile.text()
-  const importData: UacModpackImport = JSON.parse(text)
-
-  if (importData.format !== 'uac-modpack') {
-    toast({
-      title: 'FATAL: format_unknown',
-      description: t(
-        'install.drop.providedFileIsNotAUacExportJson',
-        'Provided file is not a UAC Export JSON'
-      ),
-      variant: 'destructive'
-    })
-    return
-  }
-
-  await applyModpackImport(importData, { form, versions, settings, setFiles, toast })
+  await applyModpackImport(importData, { form, versions, settings, setFiles, toast, draftId })
 }
 
 // ── Hook ────────────────────────────────────────────────
 
 /**
- * Hook that handles JSON / .bat drop-import logic for the install page.
+ * Hook that handles .uac-protocol / legacy JSON / .bat drop-import logic for the install page.
  *
- * Detects external file drops, distinguishes .bat from .json (UAC modpack),
+ * Detects external file drops, distinguishes .bat from JSON protocol documents,
  * parses the file, populates form fields, resolves mod file paths, computes
  * hashes, and matches against the existing mod catalog.
  */
@@ -181,7 +174,8 @@ export function useJsonDrop({
   versions,
   settings,
   toast,
-  setFiles
+  setFiles,
+  draftId
 }: UseJsonDropOptions): JsonDropHandlers {
   const [isJsonDragging, setIsJsonDragging] = useState(false)
 
@@ -205,21 +199,21 @@ export function useJsonDrop({
           return
         }
 
-        if (!fileName.endsWith('.json')) {
+        if (!isProtocolFileName(fileName)) {
           toast({
             title: 'FATAL: corrupt_file',
             description: t(
-              'install.drop.pleaseDropAValidJsonOrBatFile',
-              'Please drop a valid JSON or .bat file'
+              'protocol.share.dropFile',
+              'Drop a .uac-protocol, legacy .json, or .bat file.'
             ),
             variant: 'destructive'
           })
           return
         }
 
-        await importFromJsonFile(droppedFile, form, versions, settings, setFiles, toast)
+        await importFromJsonFile(droppedFile, form, versions, settings, setFiles, toast, draftId)
       } catch (error: unknown) {
-        const isJson = fileName.endsWith('.json')
+        const isJson = isProtocolFileName(fileName)
         log.error(`Failed to parse ${isJson ? 'JSON' : '.bat'}:`, error)
         toast({
           title: isJson ? 'FATAL: import_failed' : 'FATAL: bat_parse_failed',
@@ -236,7 +230,7 @@ export function useJsonDrop({
         })
       }
     },
-    [form, versions, settings, toast, setFiles]
+    [form, versions, settings, toast, setFiles, draftId]
   )
 
   const handleJsonDragOver = useCallback((e: DragEvent): void => {

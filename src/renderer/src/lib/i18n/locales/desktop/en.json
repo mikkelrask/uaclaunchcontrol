@@ -856,6 +856,19 @@
   "config.layout.privateHelp": "A private working copy keeps changes within this protocol.",
   "config.layout.multiple": "Choose one starting template. Other templates are not applied.",
   "config.layout.replaceHelp": "Replaces on save. Your previous config can be restored.",
+  "config.preview.pending": "The private config argument will appear once its working copy is prepared.",
   "config.layout.pending": "Created when you test or save. Use Open config to edit it first.",
-  "config.layout.installAdvanced": "Advanced — base WAD, source port, config and launch options"
+  "config.layout.installAdvanced": "Advanced — base WAD, source port, config and launch options",
+  "protocol.share.exportProtocol": "Export protocol…",
+  "protocol.share.includedChoice": "Included settings: {name}",
+  "protocol.share.includedSelected": "Included settings selected",
+  "protocol.share.ownSettings": "Using your own settings",
+  "protocol.share.reviewSettings": "This protocol includes the creator’s settings. Choose another config below if you prefer your own.",
+  "protocol.share.createdWith": "Created with {port}",
+  "protocol.share.exportedWithSettings": "Protocol exported with its current settings.",
+  "protocol.share.exported": "Protocol exported.",
+  "protocol.share.exportFailed": "Could not export protocol",
+  "protocol.share.dropFile": "Drop a .uac-protocol, legacy .json, or .bat file.",
+  "protocol.share.portFallback": "Requested {requested} is not available among your enabled source ports. Selected {selected}; review the source port under Advanced.",
+  "protocol.share.noEnabledPorts": "No enabled source port is available. Add or enable one in Settings before creating this protocol."
 }

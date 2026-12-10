@@ -2,7 +2,8 @@
 import fs from 'fs-extra'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { storedConfigPath } from './protocol-configs'
+import { storedConfigPath } from './config-file-path'
+import { writeDraftConfig } from './config-drafts'
 import type {
   IModFile,
   ModProtocolConfig,
@@ -437,7 +438,8 @@ export async function readConfigFileContent(key: string): Promise<string> {
 export async function writeConfigFileContent(
   key: string,
   content: string,
-  originalFileName?: string
+  originalFileName?: string,
+  draftId?: string
 ): Promise<string> {
   try {
     initStorage()
@@ -447,7 +449,9 @@ export async function writeConfigFileContent(
       throw new Error('Unsupported configuration format')
     const filePath = findConfigFile(key) ?? storedConfigPath(`${key}${ext}`)
     await fs.ensureDir(CFGS_DIR)
-    await fs.writeFile(filePath, content, 'utf-8')
+    await writeDraftConfig(path.basename(filePath), draftId, () =>
+      fs.writeFile(filePath, content, 'utf-8')
+    )
     debug(`Wrote config file: ${filePath}`)
     return key
   } catch (error: unknown) {

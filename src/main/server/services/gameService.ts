@@ -1,3 +1,4 @@
+import { withConfigReferences } from '../storage/config-drafts'
 import path from 'path'
 
 import * as storage from '../storage'
@@ -225,18 +226,20 @@ export class GameService {
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const settings = await storage.getSettings()
-      const { executable, args } = await this.resolveLaunchArgs(protocol, files, settings)
+      return await withConfigReferences(async () => {
+        const { executable, args } = await this.resolveLaunchArgs(protocol, files, settings)
 
-      // Log command for debugging
-      const quotedArgs = args.map((arg) =>
-        arg.includes(' ') && !arg.startsWith('"') ? `"${arg}"` : arg
-      )
-      const quotedExecutable =
-        executable.includes(' ') && !executable.startsWith('"') ? `"${executable}"` : executable
-      debug('Test launch command:', quotedExecutable, quotedArgs.join(' '))
+        // Log command for debugging
+        const quotedArgs = args.map((arg) =>
+          arg.includes(' ') && !arg.startsWith('"') ? `"${arg}"` : arg
+        )
+        const quotedExecutable =
+          executable.includes(' ') && !executable.startsWith('"') ? `"${executable}"` : executable
+        debug('Test launch command:', quotedExecutable, quotedArgs.join(' '))
 
-      const success = await fileService.launchGame(executable, args, 'test')
-      return { success }
+        const success = await fileService.launchGame(executable, args, 'test')
+        return { success }
+      })
     } catch (error: unknown) {
       log.error('Error in test launch:', error)
       return { success: false, message: error instanceof Error ? error.message : String(error) }

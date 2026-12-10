@@ -7,6 +7,8 @@ export interface UacModpackImport {
     description?: string
     doomVersionSlug: string
     sourcePort?: string
+    sourcePortFamily?: SourcePortFamily
+    sourcePortVersion?: string
     launchParameters?: string
     /** Per-protocol config reference for import reconstruction */
     protocolConfig?: {

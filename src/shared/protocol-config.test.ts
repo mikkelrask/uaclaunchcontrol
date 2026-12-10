@@ -45,6 +45,6 @@ describe('protocol configuration choices', () => {
     ).toThrow('different source port')
     for (const kind of ['shared', 'fresh', 'keep', 'current'] as const)
       expect(resolveConfigChoice({ kind }, candidates, 'gzdoom')).toEqual({ kind })
-    expect(resolveConfigChoice({ kind: 'auto' }, [], 'gzdoom')).toEqual({ kind: 'current' })
+    expect(resolveConfigChoice({ kind: 'auto' }, [], 'gzdoom')).toEqual({ kind: 'shared' })
   })
 })

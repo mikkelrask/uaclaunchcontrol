@@ -46,7 +46,7 @@ export function resolveConfigChoice(
       throw new Error(
         'Several configuration templates are available. Choose one, or choose another starting configuration.'
       )
-    if (compatible.length === 0) return { kind: 'current' }
+    if (compatible.length === 0) return { kind: 'shared' }
     const template = compatible[0]
     return {
       kind: 'template',

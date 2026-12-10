@@ -21,6 +21,7 @@ import { modFileSelectionSchema, resolveModFileSelection } from '@shared/mod-fil
 import { modFileDeletionSchema } from '@shared/mod-file-deletion'
 import { configChoiceSchema } from '@shared/protocol-config'
 import { prepareProtocolConfig, snapshotProtocolConfig } from './storage/protocol-configs'
+import { releaseConfigDraft, writeDraftConfig } from './storage/config-drafts'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -583,17 +584,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // === Config File API ===
 
   app.post(
+    '/api/configs/drafts/release',
+    wrapRoute(async (req, res) => {
+      const { draftId } = z.object({ draftId: z.string().regex(/^[\w-]{1,128}$/) }).parse(req.body)
+      return res.json(await releaseConfigDraft(draftId))
+    }, '/api/configs/drafts/release')
+  )
+
+  app.post(
     '/api/configs/prepare',
     wrapRoute(async (req, res) => {
       const request = z
         .object({
           protocolId: z.string().min(1),
           sourcePortId: z.string().min(1),
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional(),
           choice: configChoiceSchema
         })
         .parse(req.body)
       return res.json(
-        await prepareProtocolConfig(request.protocolId, request.sourcePortId, request.choice)
+        await prepareProtocolConfig(
+          request.protocolId,
+          request.sourcePortId,
+          request.choice,
+          request.draftId
+        )
       )
     }, '/api/configs/prepare')
   )
@@ -678,7 +696,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await fs.ensureDir(storage.CFGS_DIR)
 
       const resolved = storage.resolvePath(filePath)
-      await fs.copy(resolved, destPath, { overwrite: true })
+      const { draftId } = z
+        .object({
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional()
+        })
+        .parse(req.body)
+      await writeDraftConfig(configFile, draftId, () =>
+        fs.copy(resolved, destPath, { overwrite: false })
+      )
 
       debug(`Uploaded config file: ${filePath} -> ${destPath} (hash: ${hash})`)
 
@@ -694,11 +722,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     '/api/configs/:key',
     wrapRoute(async (req, res) => {
       const key: string = req.params.key as string
-      const { content, fileName } = req.body
+      const { content, fileName, draftId } = z
+        .object({
+          content: z.string(),
+          fileName: z.string().optional(),
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional()
+        })
+        .parse(req.body)
       if (!key || typeof content !== 'string') {
         return res.status(400).json({ message: 'Missing key or content' })
       }
-      await storage.writeConfigFileContent(key, content, fileName)
+      await storage.writeConfigFileContent(key, content, fileName, draftId)
       return res.json({ success: true })
     }, '/api/configs/:key')
   )

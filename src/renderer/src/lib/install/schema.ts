@@ -11,6 +11,7 @@ export const formSchema = z.object({
   doomVersionId: z
     .string()
     .min(1, { error: () => t('install.validation.baseGame', 'Base game is required') }),
+  sourcePortNotice: z.string().optional(),
   sourcePortId: z
     .string()
     .min(1, { error: () => t('install.validation.sourcePort', 'Source port is required') }),
@@ -18,6 +19,14 @@ export const formSchema = z.object({
   screenshotPath: z.string().optional(),
   launchParameters: z.string().optional(),
   configChoice: configChoiceSchema.optional(),
+  includedConfig: z
+    .object({
+      hash: z.string(),
+      name: z.string(),
+      sourcePortFamily: z.string().optional(),
+      sourcePortVersion: z.string().optional()
+    })
+    .optional(),
   configTemplates: z
     .array(
       z.object({

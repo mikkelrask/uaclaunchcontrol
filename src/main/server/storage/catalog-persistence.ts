@@ -1,6 +1,7 @@
 import fs from 'fs-extra'
 import type { IModFile } from '@shared/schema'
 import { MOD_FILE_CATALOG } from './paths'
+import { withConfigReferences } from './config-drafts'
 
 let pending: Promise<unknown> = Promise.resolve()
 /** Serialize read/modify/write operations, including archive and library imports. */
@@ -28,7 +29,9 @@ export function storedModFile(file: IModFile): IModFile {
 }
 
 export async function writeCatalog(files: IModFile[]): Promise<void> {
-  const temporary = `${MOD_FILE_CATALOG}.tmp`
-  await fs.writeJSON(temporary, files.map(storedModFile), { spaces: 2 })
-  await fs.rename(temporary, MOD_FILE_CATALOG)
+  await withConfigReferences(async () => {
+    const temporary = `${MOD_FILE_CATALOG}.tmp`
+    await fs.writeJSON(temporary, files.map(storedModFile), { spaces: 2 })
+    await fs.rename(temporary, MOD_FILE_CATALOG)
+  })
 }

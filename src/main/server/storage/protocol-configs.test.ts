@@ -3,6 +3,8 @@ import fs from 'fs-extra'
 import os from 'os'
 import path from 'path'
 import { createHash } from 'crypto'
+import { EventEmitter } from 'events'
+import { trackConfigSession } from '../services/configSessions'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'uac-protocol-configs-'))
 let storage: typeof import('./index')
@@ -100,6 +102,19 @@ describe('private protocol config lifecycle', () => {
       configs.prepareProtocolConfig('missing', 'other', { kind: 'current' })
     ).rejects.toThrow('Import config')
     expect(await fs.readdir(cfgDir)).toEqual(before)
+  })
+  it('refuses an older on-disk snapshot until a running game closes', async () => {
+    const config = await configs.prepareProtocolConfig('running', 'gz', { kind: 'fresh' })
+    const game = new EventEmitter()
+    trackConfigSession(['-config', configs.storedConfigPath(config.configFile)], game)
+    await expect(configs.snapshotProtocolConfig(config.configFile)).rejects.toThrow(
+      'Close the game'
+    )
+    await fs.writeFile(configs.storedConfigPath(config.configFile), 'monster_multiplier=3')
+    game.emit('close')
+    expect((await configs.snapshotProtocolConfig(config.configFile)).content).toBe(
+      'monster_multiplier=3'
+    )
   })
   it('round-trips an empty fresh config and rejects traversal without touching other files', async () => {
     const config = await configs.prepareProtocolConfig('fresh', 'gz', { kind: 'fresh' })

@@ -3,6 +3,7 @@ import { registerRoutes } from './routes'
 import { debug } from '@shared/debug'
 import * as storage from './storage'
 import cors from 'cors'
+import { recoverConfigDrafts } from './storage/config-drafts'
 
 const expressApp = express()
 
@@ -61,6 +62,7 @@ export async function startServer(): Promise<void> {
 
   // Ensure storage is initialized and watcher starts
   storage.initStorage()
+  await recoverConfigDrafts().catch((error) => debug('Draft config cleanup deferred:', error))
 
   const server = await registerRoutes(expressApp)
 

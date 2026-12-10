@@ -11,6 +11,7 @@ import { useEffect } from 'react'
 import { REGISTRY_FRONTEND_URL } from '@shared/registry-config'
 import { createLogger } from '@shared/logger'
 import type { UacModpackImport } from './types'
+import { parseProtocolDocument } from './protocolDocument'
 import { setPendingProtocolImport } from './pendingProtocolImport'
 
 const log = createLogger('registry-install')
@@ -28,9 +29,7 @@ export function parseInstallMessage(data: unknown): UacModpackImport | null {
   const json = msg.protocolUrl
   if (typeof json !== 'string' || json.trim().length === 0) return null
   try {
-    const parsed: UacModpackImport = JSON.parse(json)
-    if (parsed?.format !== 'uac-modpack' || typeof parsed?.game !== 'object') return null
-    return parsed
+    return parseProtocolDocument(json)
   } catch {
     return null
   }

@@ -60,7 +60,8 @@ describe('bundled protocol configurations', () => {
     expect(api.writeConfigContent).toHaveBeenCalledWith(
       'working-copy',
       'mouse3=teleport',
-      'recommended.ini'
+      'recommended.ini',
+      undefined
     )
     expect(options.form.setValue).toHaveBeenCalledWith('configChoice', {
       kind: 'template',
@@ -72,6 +73,114 @@ describe('bundled protocol configurations', () => {
       expect.objectContaining({ md5Hash: 'working-copy', originalFileName: 'recommended.ini' })
     ])
     expect(options.setFiles).toHaveBeenCalledWith([])
+  })
+  it('shows included-settings provenance and prefers the engine family over a versioned display name', async () => {
+    const options = context()
+    options.settings.sourcePorts.unshift({
+      id: 'other',
+      name: 'Other',
+      family: 'other',
+      executablePath: '/fixture/other'
+    })
+    await applyModpackImport(
+      {
+        ...pack,
+        version: '1.3',
+        game: {
+          ...pack.game,
+          sourcePort: 'GZDoom (4.14.2)',
+          sourcePortFamily: 'gzdoom',
+          sourcePortVersion: '4.14.2'
+        }
+      },
+      options
+    )
+    expect(options.form.setValue).toHaveBeenCalledWith('sourcePortId', 'gz')
+    expect(options.form.setValue).toHaveBeenCalledWith('includedConfig', {
+      hash: 'working-copy',
+      name: 'Bundled settings',
+      sourcePortFamily: 'gzdoom',
+      sourcePortVersion: '4.14.2'
+    })
+  })
+  it('selects exported UZDoom 5.0.3 instead of the first installed UZDoom 4.14.3', async () => {
+    const options = context()
+    options.settings.sourcePorts = [
+      {
+        id: 'uz-old',
+        name: 'UZDoom (4.14.3)',
+        family: 'uzdoom',
+        version: '4.14.3',
+        executablePath: '/fixture/old-uzdoom'
+      },
+      {
+        id: 'uz-new',
+        name: 'UZDoom (5.0.3)',
+        family: 'uzdoom',
+        version: '5.0.3',
+        executablePath: '/fixture/new-uzdoom'
+      }
+    ]
+    options.settings.defaultSourcePortId = 'uz-new'
+    await applyModpackImport(
+      {
+        format: 'uac-modpack',
+        version: '1.3',
+        game: {
+          title: 'Versioned protocol',
+          doomVersionSlug: 'doom2',
+          sourcePort: 'UZDoom (5.0.3)',
+          sourcePortFamily: 'uzdoom',
+          sourcePortVersion: '5.0.3'
+        },
+        files: []
+      },
+      options
+    )
+    expect(options.form.setValue).toHaveBeenCalledWith('sourcePortId', 'uz-new')
+  })
+  it('warns when the exported version is unavailable and identifies the selected fallback', async () => {
+    const options = context()
+    options.settings.sourcePorts = [
+      {
+        id: 'old',
+        name: 'UZDoom (4.14.3)',
+        family: 'uzdoom',
+        version: '4.14.3',
+        executablePath: '/fixture/old-uzdoom'
+      },
+      {
+        id: 'newer',
+        name: 'UZDoom (5.0.4)',
+        family: 'uzdoom',
+        version: '5.0.4',
+        executablePath: '/fixture/newer-uzdoom'
+      }
+    ]
+    options.settings.defaultSourcePortId = 'newer'
+    await applyModpackImport(
+      {
+        format: 'uac-modpack',
+        version: '1.3',
+        game: {
+          title: 'Versioned protocol',
+          doomVersionSlug: 'doom2',
+          sourcePort: 'UZDoom (5.0.3)',
+          sourcePortFamily: 'uzdoom',
+          sourcePortVersion: '5.0.3'
+        },
+        files: []
+      },
+      options
+    )
+    expect(options.form.setValue).toHaveBeenCalledWith('sourcePortId', 'newer')
+    expect(options.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'SYSTEM: source_port_version_unmatched',
+        description: expect.stringMatching(/5\.0\.3.*UZDoom \(5\.0\.4\)/),
+        variant: 'destructive'
+      })
+    )
   })
   it('does not silently drop a referenced config that is absent from an old export', async () => {
     const options = context()

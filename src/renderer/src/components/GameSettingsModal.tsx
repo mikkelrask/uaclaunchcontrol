@@ -35,6 +35,7 @@ import { ProtocolScreenshotPicker } from './ProtocolScreenshotPicker'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
 import { DeleteProtocolDialog } from './DeleteProtocolDialog'
 import { useProtocolConfig } from '@/hooks/useProtocolConfig'
+import { useConfigDraft } from '@/hooks/useConfigDraft'
 import type { ConfigChoice } from '@shared/protocol-config'
 import type { ModConfigTemplate } from '@shared/schema'
 import { useProtocolActions } from '@/hooks/useProtocolActions'
@@ -46,7 +47,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
-import { CopyButton } from '@/components/ui/copy-button'
+import { LaunchCommandPreview } from './install/LaunchCommandPreview'
 import { Download, Gamepad2, Trash2, Save, Play, ChevronDown, MoreHorizontal } from 'lucide-react'
 import { slugify, buildLaunchCommand } from '@/lib/utils'
 
@@ -83,6 +84,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
 }) => {
   const { t } = useTranslate('desktop')
 
+  const draftId = useConfigDraft()
   const [protocol, setProtocol] = useState<IProtocol>(initialProtocol)
   const [files, setFiles] = useState<InsertModFile[]>(initialFiles)
   const [configChoice, setConfigChoice] = useState<ConfigChoice>({
@@ -123,6 +125,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     sourcePorts.find((p) => p.id === defaultSourcePortId) ||
     sourcePorts.find((p) => !p.ignored)
   const config = useProtocolConfig({
+    draftId,
     protocolId,
     choice: configChoice,
     files,
@@ -148,7 +151,6 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
 
   // Compute launch command preview
   const launchCommand = useMemo(() => {
-    if (config.error || (config.resolved.kind !== 'shared' && !config.activeConfig)) return ''
     const sourcePort = selectedPort
     const doomVersion = doomVersions?.find((v) => v.id === protocol.doomVersionId)
 
@@ -169,16 +171,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
       savegamesPath: settings?.savegamesPath,
       configPath
     })
-  }, [
-    protocol,
-    files,
-    selectedPort,
-    doomVersions,
-    settings,
-    config.activeConfig,
-    config.error,
-    config.resolved.kind
-  ])
+  }, [protocol, files, selectedPort, doomVersions, settings, config.activeConfig])
 
   const { handleSave, handleDelete, handleLaunch, isSaving, isDeleting, isLaunching } =
     useProtocolActions({
@@ -194,7 +187,8 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     files,
     doomVersions,
     sourcePorts,
-    prepareProtocol
+    prepareProtocol,
+    defaultSourcePortId
   )
 
   const handleInputChange = (
@@ -354,6 +348,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
                 </div>
               </div>
               <ProtocolConfigControl
+                draftId={draftId}
                 choice={configChoice}
                 resolved={config.resolved}
                 candidates={config.candidates}
@@ -389,24 +384,19 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
                     : undefined
                 }
               />
-              {showLaunchPreview && launchCommand && (
-                <div className="rounded-md bg-app-primary border border-app p-3 group">
-                  <div className="text-xs text-app-muted mb-1">
-                    {t('library.editor.launchPreview', 'Launch Preview')}
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <code className="text-xs text-app-muted font-mono break-all opacity-70 flex-1 min-w-0">
-                      {launchCommand}
-                    </code>
-                    <CopyButton text={launchCommand} className="mt-0.5" />
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </section>
       </div>
 
+      {showLaunchPreview && (
+        <div className="px-4 pb-3 shrink-0">
+          <LaunchCommandPreview
+            launchCommand={launchCommand}
+            pendingConfig={config.resolved.kind !== 'shared' && !config.activeConfig}
+          />
+        </div>
+      )}
       <DialogFooter className="flex flex-row justify-between sm:justify-between items-center gap-3 bg-app-secondary border-t border-app p-4 shrink-0">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -431,7 +421,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
               disabled={files.length === 0 || config.isPreparing || isSaving || isLaunching}
             >
               <Download className="h-4 w-4" />
-              {t('library.editor.exportJson', 'Export JSON')}
+              {t('protocol.share.exportProtocol', 'Export protocol…')}
             </DropdownMenuItem>
             <DropdownMenuSeparator className="bg-app-primary" />
             <DropdownMenuItem
