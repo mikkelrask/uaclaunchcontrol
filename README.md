@@ -25,7 +25,7 @@ Import new files through shared metadata/archive dialogs, or [link existing libr
 
 Import dialogs can optionally move the original to the system bin after a verified managed copy is saved. This starts off; its default is configurable under **Settings → General → Launch behaviour** and can be overridden for each import. Linked originals, UAC-managed files and archives with unimported contents are kept.
 
-Choose a base game and source port per protocol, review the final load order, and optionally create an isolated configuration. Settings stages changes until **Apply Changes**, with live appearance previews. The header adapts to smaller windows with compact search and menu navigation.
+Choose a base game and source port per protocol, review the final load order, and choose shared settings or a private working config. Start private settings from your current engine config, a named mod template, an imported file or source-port defaults; test and save with the same working copy, with previous configs retained when replaced. See [Protocol Configs](https://uac-soft.online/guides/protocol-configs/) for the full workflow. Settings stages changes until **Apply Changes**, with live appearance previews. The header adapts to smaller windows with compact search and menu navigation.
 
 Browse the [UAC Registry](https://uac-soft.online/reference/uac-registry/) for mods and protocols. Optional exact-file metadata lookup can enrich imports and linked-library rescans while preserving manual edits. Contributions carry metadata and a persistent random installation identifier; lookup and submissions respect the saved opt-out setting.
 
