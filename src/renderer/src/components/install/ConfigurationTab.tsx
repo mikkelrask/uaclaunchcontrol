@@ -463,7 +463,6 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
             className="border-accent-highlight/40 text-accent-highlight hover:bg-accent-highlight/10"
             disabled={isPreparingConfig || createMutation.isPending || !form.watch('doomVersionId')}
             onClick={async () => {
-              setAdvancedOpen(true)
               try {
                 await onTest()
                 toast({
@@ -474,6 +473,7 @@ export const ConfigurationTab: React.FC<ConfigurationTabProps> = ({
                   )
                 })
               } catch (err: unknown) {
+                setAdvancedOpen(true)
                 toast({
                   title: 'FATAL: test_failed',
                   description: String(err),

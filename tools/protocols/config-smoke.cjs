@@ -465,8 +465,16 @@ app.whenReady().then(async () => {
         )
       ).includes('-config')
     )
+    await click('[data-testid="protocol-advanced-toggle"]')
     await click('button', 'Test')
     await waitFor(`document.body.textContent.includes('No current source port config was found')`)
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[data-testid="protocol-advanced-toggle"]').getAttribute('aria-expanded')`
+      ),
+      'true',
+      'A failed Test should reveal the settings that need attention'
+    )
     assert.equal(launches.length, 0)
     assert.equal(saves.length, 0)
 
@@ -670,8 +678,17 @@ app.whenReady().then(async () => {
         `document.querySelector('[data-testid="included-config-info"]').scrollIntoView({ block: 'center' })`
       )
       await capture('protocol-import-advanced')
+      const advancedWasOpen = extension === 'json'
+      if (!advancedWasOpen) await click('[data-testid="protocol-advanced-toggle"]')
       await click('button', 'Test')
       await waitFor(`document.body.textContent.includes('Game launched')`)
+      assert.equal(
+        await evaluate(
+          `document.querySelector('[data-testid="protocol-advanced-toggle"]').getAttribute('aria-expanded')`
+        ),
+        String(advancedWasOpen),
+        'A successful Test changed the Advanced section state'
+      )
       assert.equal(
         contents.get(launches.at(-1).protocol.protocolConfig.configFile),
         'mouse3=bundled-custom',
