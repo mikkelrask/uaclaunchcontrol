@@ -494,7 +494,7 @@ export const Header: React.FC<HeaderProps> = ({ onSearch, enableLiveSearch }) =>
                 }}
               >
                 <GraduationCap className="h-5 w-5 text-app-muted" />
-                <span>{t('navigation.tour', 'Guided Tour')}</span>
+                <span>{t('navigation.tour', 'Quick Setup')}</span>
               </Button>
             </SheetClose>
 

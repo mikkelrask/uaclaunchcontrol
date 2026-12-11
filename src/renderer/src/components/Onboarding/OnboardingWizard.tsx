@@ -129,7 +129,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ autoActivate
       .catch((err: unknown) => log.error(err))
   }, [activate, autoActivate])
 
-  // Manual replay from the header's "Guided Tour" button
+  // Manual replay from the header's "Quick Setup" button
   useEffect(() => {
     const handler = (): void => {
       hasAutoStartedRef.current = true
@@ -159,7 +159,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ autoActivate
           .then((result) => {
             for (const unlock of buildUnlockToasts(result)) {
               // Celebrate after setup so notifications cannot cover Next.
-              // Late results still show if Finish has already closed the tour.
+              // Late results still show if Finish has already closed setup.
               if (tourActiveRef.current) pendingUnlocksRef.current.push(unlock)
               else showUnlockToast(unlock)
             }
@@ -203,7 +203,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ autoActivate
     if (!isActive) return
     const handler = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
-        // Nested dialogs and selects are portalled outside the tour. Their
+        // Nested dialogs and selects are portalled outside setup. Their
         // Escape closes that control, not the whole setup flow.
         if (!(e.target instanceof Node) || !wizardRef.current?.contains(e.target)) return
         e.preventDefault()
