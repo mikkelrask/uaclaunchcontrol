@@ -388,16 +388,14 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
             </div>
           )}
         </section>
-      </div>
-
-      {showLaunchPreview && (
-        <div className="px-4 pb-3 shrink-0">
+        {showLaunchPreview && (
           <LaunchCommandPreview
             launchCommand={launchCommand}
             pendingConfig={config.resolved.kind !== 'shared' && !config.activeConfig}
           />
-        </div>
-      )}
+        )}
+      </div>
+
       <DialogFooter className="flex flex-row justify-between sm:justify-between items-center gap-3 bg-app-secondary border-t border-app p-4 shrink-0">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
