@@ -24,11 +24,9 @@ const actionTypes = {
   REMOVE_TOAST: 'REMOVE_TOAST'
 } as const
 
-let count = 0
-
 function genId(): string {
-  count = (count + 1) % Number.MAX_SAFE_INTEGER
-  return count.toString()
+  // Toast IDs also identify persisted notification history across app sessions.
+  return crypto.randomUUID()
 }
 
 type ActionType = typeof actionTypes
