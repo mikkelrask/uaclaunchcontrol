@@ -679,11 +679,12 @@ export const api = {
   },
 
   addPlaytime: async (protocolId: string, sessionSeconds: number): Promise<void> => {
-    await fetch(`${API_BASE}/api/protocols/${protocolId}/playtime`, {
+    const response = await fetch(`${API_BASE}/api/protocols/${protocolId}/playtime`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionSeconds })
     })
+    await handleApiResponse(response)
   },
 
   onUpdateStatus: (callback: (data: IUpdateInfo) => void): (() => void) => {

@@ -364,10 +364,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Invalid request' })
       }
       await storage.addPlaytime(id, sessionSeconds)
-      // Also update the total playtime in player stats
-      updatePlayerStats({ totalPlaytimeSeconds: sessionSeconds }).catch((err: unknown) =>
-        log.error(err)
-      )
+      // This endpoint owns both totals. Acknowledge only after the player
+      // write completes, so achievement checks see the recorded session.
+      await updatePlayerStats({ totalPlaytimeSeconds: sessionSeconds })
       return res.json({ success: true })
     }, '/api/protocols/:id/playtime')
   )

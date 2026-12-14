@@ -44,6 +44,12 @@ the current interface, import/export formats, and storage layout.
   invalidates the protocol cache before awaiting the playtime write. This merits a dedicated
   accounting fix and regression coverage. It was left unchanged because it affects recorded
   statistics, beyond the requested behavior-preserving cleanup.
+  **Follow-up, 14 December:** reproduced with real route handlers, achievement dispatch, and a
+  disposable profile: a 60-second session added 120 seconds to the player total. The playtime
+  endpoint is now the sole writer, awaits both totals, and reports write failures. The renderer
+  waits for persistence before refreshing caches and checking achievements. Six integration
+  tests cover single counting, write ordering, failures, repeated achievement evaluation, and
+  the real playtime threshold. Historical player totals and unlocked achievements are unchanged.
 - **Build dependencies:** the remaining audit findings originate in the packaging toolchain,
   including tar 7 and glob 7. The installed node-gyp still uses tar's streaming extraction API;
   a forced tar 8 override is not a suitable housekeeping change. The glob chain includes older

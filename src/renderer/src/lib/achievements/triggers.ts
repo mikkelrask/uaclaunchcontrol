@@ -21,7 +21,7 @@ export interface DispatchResult {
 
 /**
  * Maps an event type to the stat deltas that should be accumulated.
- * Each event type increments one or more stats.
+ * Events already persisted elsewhere only trigger achievement evaluation.
  */
 function eventToStatsDelta(event: AchievementEvent): Partial<IPlayerStats> {
   switch (event.type) {
@@ -42,9 +42,9 @@ function eventToStatsDelta(event: AchievementEvent): Partial<IPlayerStats> {
         distinctProtocolsLaunched: event.protocolId as unknown as string[]
       }
     case 'PROTOCOL_EXITED':
-      return {
-        totalPlaytimeSeconds: event.sessionSeconds
-      }
+      // The playtime endpoint already records the session in protocol and
+      // player totals. This event evaluates achievements without adding it again.
+      return {}
     case 'PROTOCOL_CRASHED':
       // No stat to accumulate — a pure event-qualifier achievement (first
       // crash), checked against the event payload in checkEventQualifiers().
@@ -90,6 +90,22 @@ function eventToStatsDelta(event: AchievementEvent): Partial<IPlayerStats> {
 // every dispatch onto this promise serializes them the same way
 // `withPlayerDataLock` serializes writes on the server.
 let dispatchChain: Promise<unknown> = Promise.resolve()
+
+/** Record a session before refreshing its UI and evaluating playtime achievements. */
+export async function recordProtocolSession(
+  protocolId: string,
+  sessionSeconds: number
+): Promise<DispatchResult> {
+  try {
+    await api.addPlaytime(protocolId, sessionSeconds)
+  } finally {
+    // Refresh even on a partial failure: the protocol may have been written
+    // before the player-data write failed.
+    queryClient.invalidateQueries({ queryKey: ['/api/protocols'] })
+    queryClient.invalidateQueries({ queryKey: ['/api/player-data'] })
+  }
+  return dispatchAchievementEvent({ type: 'PROTOCOL_EXITED', protocolId, sessionSeconds })
+}
 
 /**
  * Central dispatch for all achievement events.
