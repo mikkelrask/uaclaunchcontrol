@@ -79,7 +79,7 @@ export const ModFileList: React.FC<ModFileListProps> = ({ files, onChange }) => 
 
   return (
     <div
-      className="bg-app-primary p-3 pb-0 rounded h-56 overflow-y-auto"
+      className="bg-app-primary p-3 rounded max-h-64 overflow-y-auto"
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >

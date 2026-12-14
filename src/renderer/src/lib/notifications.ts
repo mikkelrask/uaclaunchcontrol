@@ -36,7 +36,28 @@ const MAX_NOTIFICATIONS = 50 // ring buffer, oldest evicted first
 function loadFromStorage(): INotification[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? JSON.parse(raw) : []
+    const stored: INotification[] = raw ? JSON.parse(raw) : []
+    // Older toasts used a counter that restarted on every renderer load.
+    // Keep every historical event, giving only colliding rows a new identity.
+    const seen = new Set<string>()
+    let repaired = false
+    const history = stored.map((notification) => {
+      let id = notification.id
+      if (seen.has(id)) {
+        id = crypto.randomUUID()
+        repaired = true
+      }
+      seen.add(id)
+      return id === notification.id ? notification : { ...notification, id }
+    })
+    if (repaired) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(history))
+      } catch {
+        // Keep the repaired in-memory history even if storage is unavailable.
+      }
+    }
+    return history
   } catch {
     return []
   }

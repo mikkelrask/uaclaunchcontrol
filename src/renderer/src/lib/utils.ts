@@ -1,3 +1,4 @@
+import { API_BASE } from './api-base'
 import type { IModFile } from '@shared/schema'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
@@ -6,17 +7,24 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
-}
+export { slugify } from '@shared/slug'
 
 export function toFileUrl(filePath: string): string {
   if (!filePath) return ''
   // Use our backend media API to bypass file:// security restrictions
-  return `http://localhost:7666/api/media?path=${encodeURIComponent(filePath)}`
+  return `${API_BASE}/api/media?path=${encodeURIComponent(filePath)}`
+}
+
+/** Resolve stored screenshot basenames while preserving existing URLs and paths. */
+export function getScreenshotUrl(screenshotPath?: string): string {
+  if (!screenshotPath) return ''
+  if (
+    screenshotPath.startsWith('http') ||
+    screenshotPath.includes('/') ||
+    screenshotPath.includes('\\')
+  )
+    return screenshotPath
+  return `${API_BASE}/images/${screenshotPath}`
 }
 
 function looksAbsolute(filePath: string): boolean {
@@ -111,7 +119,6 @@ export function buildLaunchCommand(options: {
   return parts.join(' ')
 }
 
-/** Format accumulated playtime as "Total: X.X hrs" (Steam-style guilt trip). */
 /** Format an ISO date string into a human-readable relative time. */
 export function formatDate(iso: string): string {
   const d = new Date(iso)

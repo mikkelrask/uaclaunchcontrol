@@ -2,9 +2,12 @@ import fs from 'fs/promises'
 import path from 'path'
 import { spawn } from 'child_process'
 import { Stats, createWriteStream, type WriteStream } from 'fs'
+import { StringDecoder } from 'node:string_decoder'
+import { stripVTControlCharacters } from 'node:util'
 import { BrowserWindow } from 'electron'
 import { logFilePathFor } from '../storage'
 import { matchGameplayEvent } from './gameplayWatchers'
+import { trackConfigSession } from './configSessions'
 
 import { createLogger } from '@shared/logger'
 const log = createLogger('fileService')
@@ -105,6 +108,7 @@ export class FileService {
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe']
         })
+        trackConfigSession(args, proc)
 
         const finish = (result: boolean): void => {
           if (settled) return
@@ -113,14 +117,14 @@ export class FileService {
           resolve(result)
         }
 
-        // A source port's stdout isn't a TTY once piped, so most engines
-        // switch to block-buffered output — 'data' events land on arbitrary
-        // byte boundaries, not line boundaries. A line (e.g. a map banner)
-        // can straddle two chunks, so incomplete trailing text from one
-        // chunk must be carried over and prepended to the next.
-        let pendingLine = ''
-
-        const processLines = (lines: string[]): void => {
+        const processLines = (rawLines: string[]): void => {
+          // Store plain text everywhere: the dialog, clipboard, saved log,
+          // crash hints and gameplay matching all consume the same output.
+          const lines = rawLines
+            .map((line) => stripVTControlCharacters(line).replace(/\r$/, ''))
+            .filter(Boolean)
+          if (!lines.length) return
+          logStream?.write(lines.join('\n') + '\n')
           logTail.push(...lines)
           if (logTail.length > LOG_RING_BUFFER_SIZE) {
             logTail.splice(0, logTail.length - LOG_RING_BUFFER_SIZE)
@@ -137,16 +141,24 @@ export class FileService {
           }
         }
 
-        const onOutput = (chunk: Buffer): void => {
-          logStream?.write(chunk)
-
-          const text = pendingLine + chunk.toString('utf8')
-          const parts = text.split('\n')
-          pendingLine = parts.pop() ?? ''
-          processLines(parts.filter(Boolean))
-        }
-        proc.stdout?.on('data', onOutput)
-        proc.stderr?.on('data', onOutput)
+        // Pipes split both UTF-8 characters and terminal escapes at arbitrary
+        // byte boundaries. Decode and assemble lines per stream so an unfinished
+        // stdout banner cannot swallow the start of a stderr error.
+        const flushOutput = [proc.stdout, proc.stderr].map((stream) => {
+          const decoder = new StringDecoder('utf8')
+          let pendingLine = ''
+          const consume = (text: string): void => {
+            const parts = (pendingLine + text).split('\n')
+            pendingLine = parts.pop() ?? ''
+            processLines(parts)
+          }
+          stream?.on('data', (chunk: Buffer) => consume(decoder.write(chunk)))
+          return (): void => {
+            consume(decoder.end())
+            processLines([pendingLine])
+            pendingLine = ''
+          }
+        })
 
         const sendGameExited = (exitCode: number | null): void => {
           const sessionSeconds = Math.round((Date.now() - startTime) / 1000)
@@ -186,18 +198,12 @@ export class FileService {
             log.error(`Game process exited with code ${code} immediately after launch`)
             finish(false)
           }
+        })
 
-          // Flush a final line that never got a trailing newline (e.g. the
-          // process died mid-write)
-          if (pendingLine) {
-            processLines([pendingLine])
-            pendingLine = ''
-          }
-
-          // Stop listening before the streams could otherwise keep the
-          // main process's event loop alive after we've stopped caring
-          proc.stdout?.destroy()
-          proc.stderr?.destroy()
+        // 'exit' may fire while output is still buffered in the pipes. Wait
+        // for 'close' before finalising the log and crash snapshot.
+        proc.on('close', (code) => {
+          for (const flush of flushOutput) flush()
           logStream?.end()
 
           // Fire-and-forget: notify frontend about every exit

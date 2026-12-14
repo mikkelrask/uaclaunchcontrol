@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { applyModpackImport, matchDoomVersion } from './applyModpackImport'
-import type { IAppSettings, IDoomVersion } from '@shared/schema'
+import { applyModpackImport, matchDoomVersion, matchSourcePort } from './applyModpackImport'
+import type { IAppSettings, IDoomVersion, ISourcePort } from '@shared/schema'
 import type { UacModpackImport } from './types'
 
 /** Shape of a real synced list: slugs first, absolute IWAD paths. */
@@ -33,6 +33,65 @@ const versions: IDoomVersion[] = [
     icon: 'freedoom2.png'
   }
 ]
+
+const sourcePorts: ISourcePort[] = [
+  {
+    id: 'old',
+    name: 'UZDoom (4.14.3)',
+    family: 'uzdoom',
+    version: '4.14.3',
+    executablePath: '/ports/old'
+  },
+  {
+    id: 'new',
+    name: 'UZDoom (5.0.3)',
+    family: 'uzdoom',
+    version: '5.0.3',
+    executablePath: '/ports/new'
+  },
+  { id: 'gz', name: 'GZDoom', family: 'gzdoom', version: '5.0.3', executablePath: '/ports/gz' }
+]
+
+describe('matchSourcePort', () => {
+  it('prefers the exported family and version even when another version is the default', () => {
+    expect(matchSourcePort('uzdoom', sourcePorts, '5.0.3', 'old')?.id).toBe('new')
+    expect(matchSourcePort('uzdoom', [...sourcePorts].reverse(), '5.0.3', 'old')?.id).toBe('new')
+  })
+  it('uses the default to break ties between installations of the same version', () => {
+    const duplicate = { ...sourcePorts[1], id: 'duplicate' }
+    expect(matchSourcePort('uzdoom', [...sourcePorts, duplicate], '5.0.3', 'duplicate')?.id).toBe(
+      'duplicate'
+    )
+  })
+  it('recognises release tag prefixes and legacy versioned display names', () => {
+    expect(matchSourcePort('uzdoom', sourcePorts, 'v5.0.3')?.id).toBe('new')
+    expect(matchSourcePort('uzdoom', [{ ...sourcePorts[1], version: 'g5.0.3' }], '5.0.3')?.id).toBe(
+      'new'
+    )
+    expect(matchSourcePort('UZDoom (5.0.3)', sourcePorts)?.id).toBe('new')
+    expect(
+      matchSourcePort('uzdoom', [{ ...sourcePorts[1], version: undefined }], '5.0.3')?.id
+    ).toBe('new')
+  })
+  it('prefers the same-family default when the version is absent or unavailable', () => {
+    expect(matchSourcePort('uzdoom', sourcePorts, undefined, 'new')?.id).toBe('new')
+    expect(matchSourcePort('uzdoom', sourcePorts, '99.0.0', 'new')?.id).toBe('new')
+    expect(matchSourcePort('uzdoom', sourcePorts, '99.0.0', 'gz')?.family).toBe('uzdoom')
+    expect(matchSourcePort(undefined, sourcePorts, undefined, 'new')?.id).toBe('new')
+  })
+  it('does not select ignored ports, even for an exact match or default', () => {
+    const ports = sourcePorts.map((port) => ({ ...port, ignored: port.id === 'new' }))
+    expect(matchSourcePort('uzdoom', ports, '5.0.3', 'new')?.id).toBe('old')
+    expect(
+      matchSourcePort(
+        'uzdoom',
+        ports.map((port) => ({ ...port, ignored: true })),
+        '5.0.3',
+        'new'
+      )
+    ).toBeUndefined()
+  })
+})
 
 describe('matchDoomVersion', () => {
   it('matches a plain slug', () => {
@@ -136,7 +195,10 @@ describe('applyModpackImport', () => {
   })
 
   it('derives the save directory from the imported title', async () => {
-    const { form } = await apply({ title: 'Knee-Deep in Brutal FreeDoom', doomVersionSlug: 'doom2' })
+    const { form } = await apply({
+      title: 'Knee-Deep in Brutal FreeDoom',
+      doomVersionSlug: 'doom2'
+    })
 
     expect(form.values.saveDirectory).toBe('/saves/knee-deep-in-brutal-freedoom')
   })

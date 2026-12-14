@@ -1,3 +1,4 @@
+import type { SourcePortFamily } from '@shared/schema'
 export interface UacModpackImport {
   format: string
   version: string
@@ -6,11 +7,14 @@ export interface UacModpackImport {
     description?: string
     doomVersionSlug: string
     sourcePort?: string
+    sourcePortFamily?: SourcePortFamily
+    sourcePortVersion?: string
     launchParameters?: string
     /** Per-protocol config reference for import reconstruction */
     protocolConfig?: {
       configFile: string
-      templateHash: string
+      templateHash?: string
+      sourcePortFamily?: SourcePortFamily
     }
     /** External screenshot URL — already portable, carried through as-is */
     screenshotPath?: string
@@ -29,7 +33,10 @@ export interface UacModpackImport {
     configHash?: string
   }[]
   /** Embedded config file contents keyed by MD5 hash */
-  configs?: Record<string, { content: string }>
+  configs?: Record<
+    string,
+    { content: string; fileName?: string; name?: string; sourcePortFamily?: SourcePortFamily }
+  >
 }
 
 export interface WadImportSelection {

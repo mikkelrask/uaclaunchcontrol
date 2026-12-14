@@ -5,6 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { startServer } from './server'
 import { autoUpdater } from 'electron-updater'
 import { getIsFirstRun, getSettings } from './server/storage'
+import { storedConfigPath } from './server/storage/protocol-configs'
 import { registerModDownloadSession, startModDownload } from './server/services/modDownloadService'
 import {
   getTrackedRegistryDownload,
@@ -347,6 +348,15 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('open-log-file', (_event, filePath: string) => shell.openPath(filePath))
+  ipcMain.handle('open-config-file', async (_event, fileName: string, reveal: boolean) => {
+    const filePath = storedConfigPath(fileName)
+    if (!existsSync(filePath)) throw new Error('Configuration file is missing.')
+    if (reveal) shell.showItemInFolder(filePath)
+    else {
+      const error = await shell.openPath(filePath)
+      if (error) throw new Error(error)
+    }
+  })
 
   ipcMain.handle('download-update', () => {
     autoUpdater.downloadUpdate().catch((err: unknown) => {

@@ -1,6 +1,6 @@
 import { QueryClient, QueryFunction } from '@tanstack/react-query'
 
-const API_BASE = 'http://localhost:7666'
+import { API_BASE } from './api-base'
 
 async function throwIfResNotOk(res: Response): Promise<void> {
   if (!res.ok) {

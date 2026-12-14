@@ -107,6 +107,10 @@ export const NO_CACHE_CONTRACT: Record<string, string> = {
  * real refresh at the call site over an exception.
  */
 export const CALL_SITE_EXCEPTIONS: Record<string, Record<string, string>> = {
+  'processRequiredMods.ts': {
+    addToCatalog:
+      'shared dependency import used by useCatalogAdd and useCatalogEdit; both refresh the catalogue when the enclosing save completes'
+  },
   'ArchiveImportModal.tsx': {
     addToCatalog:
       'refresh delegated to onImportComplete — every caller invalidates the catalog (CatalogManager via useFileImport, ModDownloadManager, GamesPage)'

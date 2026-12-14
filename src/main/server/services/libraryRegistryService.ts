@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { IAppSettings, LibraryRegistryProgress, RegistryFileMetadata } from '@shared/schema'
 import { REGISTRY_API_URL } from '@shared/registry-config'
+import { formatRegistryName } from '@shared/registry-metadata'
 import { CATEGORIES } from '@shared/categories'
 
 const registryResponse = z.object({
@@ -30,10 +31,7 @@ function metadata(
     urls.find((entry) => new URL(entry.url).hostname.replace(/^www\./, '') === preferredDomain) ||
     urls[0]
   return {
-    name:
-      value.display_name && value.display_name !== value.family_name
-        ? `${value.family_name} (${value.display_name})`
-        : value.family_name,
+    name: formatRegistryName(value.family_name, value.display_name),
     ...(value.version ? { version: value.version } : {}),
     ...(value.category ? { category: value.category } : {}),
     ...(preferred ? { url: preferred.url } : {}),

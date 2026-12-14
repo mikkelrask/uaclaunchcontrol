@@ -11,3 +11,12 @@ export function formatRegistryName(familyName: string, displayName?: string | nu
   }
   return familyName
 }
+
+/** Prefer the ModDB mirror for a mod's download, else the first URL listed. */
+export function pickRegistryDownloadUrl(
+  urls: { url: string; domain: string }[] | undefined
+): string {
+  if (!urls?.length) return ''
+  if (urls.length === 1) return urls[0].url
+  return urls.find((entry) => entry.domain.includes('moddb.com'))?.url ?? urls[0].url
+}

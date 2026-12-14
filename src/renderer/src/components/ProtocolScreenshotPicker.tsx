@@ -1,3 +1,4 @@
+import { getScreenshotUrl } from '@/lib/utils'
 import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
 import { Label } from '@/components/ui/label'
@@ -7,6 +8,7 @@ import { useToast } from '@/hooks/use-toast'
 import placeholder from '@renderer/assets/placeholder.png'
 
 interface ProtocolScreenshotPickerProps {
+  compact?: boolean
   title: string
   screenshotPath?: string
   onScreenshotChange: (fileName: string) => void
@@ -14,6 +16,7 @@ interface ProtocolScreenshotPickerProps {
 
 export function ProtocolScreenshotPicker({
   title,
+  compact = false,
   screenshotPath,
   onScreenshotChange
 }: ProtocolScreenshotPickerProps): React.ReactElement {
@@ -59,21 +62,15 @@ export function ProtocolScreenshotPicker({
     }
   }
 
-  const displayImagePath =
-    screenshotPath &&
-    (screenshotPath.startsWith('http') ||
-      screenshotPath.includes('/') ||
-      screenshotPath.includes('\\'))
-      ? screenshotPath
-      : screenshotPath
-        ? `http://localhost:7666/images/${screenshotPath}`
-        : placeholder
+  const displayImagePath = getScreenshotUrl(screenshotPath) || placeholder
 
   return (
-    <div className="w-1/3">
-      <Label className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold">
-        {t('library.screenshot.screenshot', 'Screenshot')}
-      </Label>
+    <div className={compact ? 'w-28 sm:w-36 shrink-0 pt-0.5' : 'w-1/3'}>
+      {!compact && (
+        <Label className="text-xs uppercase tracking-widest text-app-muted font-mono font-bold">
+          {t('library.screenshot.screenshot', 'Screenshot')}
+        </Label>
+      )}
       <button
         type="button"
         className="w-full rounded overflow-hidden relative group"

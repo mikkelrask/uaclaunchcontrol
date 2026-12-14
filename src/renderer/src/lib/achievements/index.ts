@@ -6,7 +6,7 @@ export {
   getProgressPercentage,
   getEventQualifierDefs
 } from './conditions'
-export { dispatchAchievementEvent, buildUnlockToasts } from './triggers'
+export { dispatchAchievementEvent, recordProtocolSession, buildUnlockToasts } from './triggers'
 export type {
   IAchievementDefinition,
   IAchievementCondition,

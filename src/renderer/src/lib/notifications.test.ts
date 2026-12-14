@@ -38,6 +38,61 @@ afterEach(() => {
 })
 
 describe('recordNotification', () => {
+  it('keeps notification row keys unique across renderer reloads', async () => {
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    vi.resetModules()
+    const firstSession = await import('../hooks/use-toast')
+
+    firstSession.toast({ title: 'WARNING: first session' })
+    vi.resetModules()
+    const secondSession = await import('../hooks/use-toast')
+    secondSession.toast({ title: 'WARNING: second session' })
+
+    const stored = readStored()
+    expect(stored).toHaveLength(2)
+    expect(new Set(stored.map((notification) => notification.id)).size).toBe(stored.length)
+  })
+
+  it('repairs legacy duplicate IDs without losing history or marking unrelated rows read', async () => {
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    const history = [
+      {
+        id: '2',
+        title: 'WARNING: newer session',
+        description: 'New notification',
+        variant: 'default',
+        createdAt: '2026-12-11T14:00:00Z',
+        read: false,
+        action: { kind: 'view-update' }
+      },
+      {
+        id: '2',
+        title: 'WARNING: older session',
+        description: 'Old notification',
+        variant: 'default',
+        createdAt: '2026-12-10T14:00:00Z',
+        read: false,
+        action: { kind: 'create-protocol', payload: { fileIds: [17] } }
+      }
+    ]
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(history))
+    vi.resetModules()
+    await import('./notifications')
+
+    const repaired = readStored()
+    expect(repaired).toHaveLength(2)
+    expect(repaired[0]).toEqual(history[0])
+    expect(repaired[1]).toEqual({ ...history[1], id: expect.any(String) })
+    expect(repaired[1].id).not.toBe(repaired[0].id)
+
+    vi.resetModules()
+    const { markRead } = await import('./notifications')
+    expect(readStored()).toEqual(repaired)
+
+    markRead('2')
+    expect(readStored().map((notification) => notification.read)).toEqual([true, false])
+  })
+
   it('records a new notification as unread', async () => {
     vi.stubGlobal('localStorage', createMemoryStorage())
     vi.resetModules()

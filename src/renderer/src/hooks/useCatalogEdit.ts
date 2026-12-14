@@ -1,3 +1,4 @@
+import { processRequiredMods } from '@/lib/catalog/processRequiredMods'
 import { getTranslate } from '@/lib/i18n'
 import { useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
@@ -5,7 +6,6 @@ import { api } from '@/api'
 import { queryClient } from '@/lib/queryClient'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import { debug } from '@shared/debug'
-import { deriveFileType } from '@/lib/install/parsers'
 import { useRequiredModsActions } from '@/lib/catalog/useRequiredModsActions'
 import { sortRequiredModOrder } from '@/lib/catalog/requiredModOrder'
 import type { RequiredModEntry, EditFormState } from '@/lib/catalog/types'
@@ -58,47 +58,6 @@ export function useCatalogEdit({
       f.hashValue !== selectedFile?.hashValue
   )
 
-  const processRequiredMods = async (
-    requiredMods: RequiredModEntry[],
-    mainHash?: string
-  ): Promise<Record<string, number>> => {
-    const result: Record<string, number> = {}
-
-    for (const req of requiredMods) {
-      if (req.isMain) {
-        if (mainHash) {
-          result[mainHash] = req.offset
-        }
-        continue
-      }
-
-      if (req.isNew && req.filePath) {
-        // Hash the source; addToCatalog copies it into the mods dir only when
-        // this content isn't catalogued yet.
-        const hash = await api.computeHash(req.filePath)
-        if (!hash) continue
-
-        const fileName = req.filePath.split(/[\\/]/).pop() || req.filePath
-        const reqFileType = deriveFileType(fileName.split('.').pop()?.toUpperCase() || '')
-
-        await api.addToCatalog({
-          name: req.name,
-          filePath: req.filePath,
-          fileType: reqFileType,
-          fileName: fileName,
-          hashValue: hash,
-          sidecarOnly: req.sidecarOnly
-        })
-
-        result[hash] = req.offset
-      } else if (req.hash) {
-        result[req.hash] = req.offset
-      }
-    }
-
-    return result
-  }
-
   const handleOpenEditModal = (file: IModFile): void => {
     const existingLoadOrder: RequiredModEntry[] = []
 
@@ -141,7 +100,8 @@ export function useCatalogEdit({
       category: file.category || '',
       configTemplate: file.configTemplate
         ? {
-            filePath: file.configTemplate.configFile,
+            ...file.configTemplate,
+            filePath: file.configTemplate.originalFileName || file.configTemplate.configFile,
             configFile: file.configTemplate.configFile,
             md5Hash: file.configTemplate.md5Hash
           }
@@ -196,6 +156,9 @@ export function useCatalogEdit({
         configTemplate: editForm.configTemplate
           ? {
               configFile: editForm.configTemplate.configFile,
+              name: editForm.configTemplate.name,
+              originalFileName: editForm.configTemplate.originalFileName,
+              sourcePortFamily: editForm.configTemplate.sourcePortFamily,
               md5Hash: editForm.configTemplate.md5Hash
             }
           : undefined
@@ -279,7 +242,7 @@ export function useCatalogEdit({
         filters: [
           {
             name: t('catalog.editFlow.configFiles', 'Config files'),
-            extensions: ['cfg', 'ini', 'conf']
+            extensions: ['cfg', 'ini', 'conf', 'json']
           }
         ]
       })
@@ -292,6 +255,7 @@ export function useCatalogEdit({
           configTemplate: {
             filePath: configPath,
             configFile: uploadResult.configFile,
+            originalFileName: configPath.split(/[\\/]/).pop(),
             md5Hash: uploadResult.hash
           }
         }))

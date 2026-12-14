@@ -1,10 +1,13 @@
 import express, { type Request, Response, NextFunction } from 'express'
 import { registerRoutes } from './routes'
-import { debug } from '@shared/debug'
+import { debug, isDebug } from '@shared/debug'
+import { createLogger } from '@shared/logger'
 import * as storage from './storage'
 import cors from 'cors'
+import { recoverConfigDrafts } from './storage/config-drafts'
 
 const expressApp = express()
+const log = createLogger('server')
 
 // CORS is restricted to the app's own renderer origins: the packaged renderer
 // loads from file:// (sends `Origin: null`) and the Vite dev server runs on
@@ -26,6 +29,11 @@ expressApp.use(express.json({ limit: '10mb' }))
 expressApp.use(express.urlencoded({ extended: false }))
 
 expressApp.use((req: Request, res: Response, next: NextFunction) => {
+  if (!isDebug || !req.path.startsWith('/api')) {
+    next()
+    return
+  }
+
   const start = Date.now()
   const path = req.path
   let capturedJsonResponse: unknown | undefined = undefined
@@ -61,6 +69,7 @@ export async function startServer(): Promise<void> {
 
   // Ensure storage is initialized and watcher starts
   storage.initStorage()
+  await recoverConfigDrafts().catch((error) => debug('Draft config cleanup deferred:', error))
 
   const server = await registerRoutes(expressApp)
 
@@ -69,14 +78,17 @@ export async function startServer(): Promise<void> {
       err: Error & { status?: number; statusCode?: number },
       _req: Request,
       res: Response,
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      _next: NextFunction
+      next: NextFunction
     ) => {
+      log.error('Request failed:', err)
+      if (res.headersSent) {
+        next(err)
+        return
+      }
       const status = err.status || err.statusCode || 500
       const message = err.message || 'Internal Server Error'
 
       res.status(status).json({ message })
-      throw err
     }
   )
 

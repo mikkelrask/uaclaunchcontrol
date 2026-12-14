@@ -19,6 +19,10 @@ import { REGISTRY_API_URL } from '@shared/registry-config'
 import { isLanguagePreference } from '@shared/locales'
 import { modFileSelectionSchema, resolveModFileSelection } from '@shared/mod-file-selection'
 import { modFileDeletionSchema } from '@shared/mod-file-deletion'
+import { configChoiceSchema } from '@shared/protocol-config'
+import { prepareProtocolConfig, snapshotProtocolConfig } from './storage/protocol-configs'
+import { releaseConfigDraft, writeDraftConfig } from './storage/config-drafts'
+import { suggestSaveDirectory } from './storage/protocol-names'
 import { getPortReleases, downloadPortRelease } from './services/portService'
 import {
   getFreedoomManifest,
@@ -216,6 +220,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   )
 
   // === Protocols API ===
+  app.post(
+    '/api/protocols/save-directory',
+    wrapRoute(async (req, res) => {
+      const { title, draftId } = z
+        .object({ title: z.string().min(1), draftId: z.string().regex(/^[\w-]{1,128}$/) })
+        .parse(req.body)
+      return res.json({ saveDirectory: await suggestSaveDirectory(title, draftId) })
+    }, '/api/protocols/save-directory')
+  )
   app.get(
     '/api/protocols',
     wrapRoute(async (req, res) => {
@@ -265,7 +278,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Missing required protocol properties' })
       }
 
-      const saved = await gameService.saveProtocol(protocol, files)
+      const draftId = z
+        .string()
+        .regex(/^[\w-]{1,128}$/)
+        .optional()
+        .parse(req.body.draftId)
+      const saved = await gameService.saveProtocol(protocol, files, draftId)
+      if (!saved)
+        throw new Error('Could not save protocol. Your configuration has not been applied.')
       return res.status(201).json(saved)
     }, '/api/protocols')
   )
@@ -283,6 +303,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       protocol.id = id
       const updated = await gameService.saveProtocol(protocol, files)
+      if (!updated)
+        throw new Error('Could not save protocol. Your configuration has not been applied.')
       return res.json(updated)
     }, '/api/protocols/:id')
   )
@@ -342,10 +364,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Invalid request' })
       }
       await storage.addPlaytime(id, sessionSeconds)
-      // Also update the total playtime in player stats
-      updatePlayerStats({ totalPlaytimeSeconds: sessionSeconds }).catch((err: unknown) =>
-        log.error(err)
-      )
+      // This endpoint owns both totals. Acknowledge only after the player
+      // write completes, so achievement checks see the recorded session.
+      await updatePlayerStats({ totalPlaytimeSeconds: sessionSeconds })
       return res.json({ success: true })
     }, '/api/protocols/:id/playtime')
   )
@@ -576,6 +597,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // === Config File API ===
 
+  app.post(
+    '/api/configs/drafts/release',
+    wrapRoute(async (req, res) => {
+      const { draftId } = z.object({ draftId: z.string().regex(/^[\w-]{1,128}$/) }).parse(req.body)
+      return res.json(await releaseConfigDraft(draftId))
+    }, '/api/configs/drafts/release')
+  )
+
+  app.post(
+    '/api/configs/prepare',
+    wrapRoute(async (req, res) => {
+      const request = z
+        .object({
+          protocolId: z.string().min(1),
+          title: z.string().optional(),
+          sourcePortId: z.string().min(1),
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional(),
+          choice: configChoiceSchema
+        })
+        .parse(req.body)
+      return res.json(
+        await prepareProtocolConfig(
+          request.protocolId,
+          request.sourcePortId,
+          request.choice,
+          request.draftId,
+          request.title
+        )
+      )
+    }, '/api/configs/prepare')
+  )
+
+  app.post(
+    '/api/configs/snapshot',
+    wrapRoute(async (req, res) => {
+      const { configFile } = z.object({ configFile: z.string() }).parse(req.body)
+      return res.json(await snapshotProtocolConfig(configFile))
+    }, '/api/configs/snapshot')
+  )
+
   /** Create a blank, isolated config for a protocol with no originating template. */
   app.post(
     '/api/configs/blank',
@@ -638,13 +702,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // rather than forcing .cfg — source ports read these as plain INI-style
       // text regardless of extension, so this is purely about keeping the
       // stored copy honest about what it actually is.
-      const ext = path.extname(filePath) || '.cfg'
+      const ext = path.extname(filePath).toLowerCase() || '.cfg'
+      if (!['.ini', '.cfg', '.conf', '.json'].includes(ext))
+        return res
+          .status(400)
+          .json({ message: 'Choose an INI, CFG, CONF or JSON configuration file.' })
       const configFile = `${hash}${ext}`
       const destPath = path.join(storage.CFGS_DIR, configFile)
       await fs.ensureDir(storage.CFGS_DIR)
 
       const resolved = storage.resolvePath(filePath)
-      await fs.copy(resolved, destPath, { overwrite: true })
+      const { draftId } = z
+        .object({
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional()
+        })
+        .parse(req.body)
+      await writeDraftConfig(configFile, draftId, async () => {
+        if (await fs.pathExists(destPath)) {
+          if ((await storage.computeFileHash(destPath)) !== hash)
+            throw new Error(
+              'A stored config already uses this name with different contents. The existing config was kept.'
+            )
+          return
+        }
+        await fs.copy(resolved, destPath, { overwrite: false, errorOnExist: true })
+      })
 
       debug(`Uploaded config file: ${filePath} -> ${destPath} (hash: ${hash})`)
 
@@ -660,11 +745,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     '/api/configs/:key',
     wrapRoute(async (req, res) => {
       const key: string = req.params.key as string
-      const { content } = req.body
-      if (!key || !content) {
+      const { content, fileName, draftId } = z
+        .object({
+          content: z.string(),
+          fileName: z.string().optional(),
+          draftId: z
+            .string()
+            .regex(/^[\w-]{1,128}$/)
+            .optional()
+        })
+        .parse(req.body)
+      if (!key || typeof content !== 'string') {
         return res.status(400).json({ message: 'Missing key or content' })
       }
-      await storage.writeConfigFileContent(key, content)
+      await storage.writeConfigFileContent(key, content, fileName, draftId)
       return res.json({ success: true })
     }, '/api/configs/:key')
   )

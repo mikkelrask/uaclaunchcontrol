@@ -1,3 +1,4 @@
+import { getScreenshotUrl } from '@/lib/utils'
 import { useTranslate } from '@tolgee/react'
 import React from 'react'
 import { IProtocol, IDoomVersion } from '@shared/schema'
@@ -24,22 +25,13 @@ export const GameCard: React.FC<GameCardProps> = ({ protocol, doomVersion, onSet
     onSettingsClick(protocol.id)
   }
 
-  // Image fallback path if screenshot not available
-  const imagePlaceholder = placeholder
-
   const truncatedDescription = protocol.description
     ? protocol.description.length > 120
       ? protocol.description.substring(0, 120) + '...'
       : protocol.description
     : t('library.card.noDescriptionAvailable', 'No description available')
 
-  const displayImagePath = protocol.screenshotPath
-    ? protocol.screenshotPath.startsWith('http') ||
-      protocol.screenshotPath.includes('/') ||
-      protocol.screenshotPath.includes('\\')
-      ? protocol.screenshotPath
-      : `http://localhost:7666/images/${protocol.screenshotPath}`
-    : imagePlaceholder
+  const displayImagePath = getScreenshotUrl(protocol.screenshotPath) || placeholder
 
   return (
     <div className="game-card group cursor-pointer relative border shadow-accent-hightlight/20">
@@ -49,7 +41,7 @@ export const GameCard: React.FC<GameCardProps> = ({ protocol, doomVersion, onSet
           alt={protocol.title}
           className="w-full h-full object-cover  group-hover:zoom-125 group-hover:blur-xs ease-in duration-250"
           onError={(e) => {
-            e.currentTarget.src = imagePlaceholder
+            e.currentTarget.src = placeholder
           }}
         />
         <div className="absolute inset-0 bg-linear-to-t from-black/60 to-transparent pointer-events-none"></div>

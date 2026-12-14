@@ -4,11 +4,21 @@ import { createLogger } from '@shared/logger'
 import type { ModDownloadEvent } from '@shared/modDownload'
 
 const log = createLogger('preload')
+
+/** Return a disposer for this listener only; other subscribers share the channel. */
+function subscribe<T>(channel: string, callback: (data: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, data: T): void => callback(data)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
 const api = {
   /** First-run flag, resolved synchronously at preload load so the renderer can gate startup rendering without a round trip. */
   isFirstRun: ipcRenderer.sendSync('get-first-run') as boolean,
   onVersionsUpdated: (callback: (data?: unknown) => void) =>
-    ipcRenderer.on('doom-versions-updated', (_event, data) => callback(data)),
+    subscribe('doom-versions-updated', callback),
   onGameExited: (
     callback: (data: {
       protocolId?: string
@@ -18,19 +28,17 @@ const api = {
       logTail: string[]
       logFilePath?: string
     }) => void
-  ) => ipcRenderer.on('game-exited', (_event, data) => callback(data)),
+  ) => subscribe('game-exited', callback),
   onGameEventDetected: (
     callback: (
       data: { protocolId?: string } & (
-        | { type: 'MAP_REACHED'; mapName: string }
-        | { type: 'CHEAT_ACTIVATED'; cheat: string }
+        { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
-  ) => ipcRenderer.on('game-event-detected', (_event, data) => callback(data)),
-  onUpdateStatus: (callback: (data: unknown) => void) =>
-    ipcRenderer.on('update-status', (_event, data) => callback(data)),
+  ) => subscribe('game-event-detected', callback),
+  onUpdateStatus: (callback: (data: unknown) => void) => subscribe('update-status', callback),
   onModDownloadStatus: (callback: (data: ModDownloadEvent) => void) =>
-    ipcRenderer.on('mod-download-status', (_event, data) => callback(data)),
+    subscribe('mod-download-status', callback),
   cancelModDownload: (id: string) => ipcRenderer.invoke('cancel-mod-download', id),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
@@ -40,6 +48,8 @@ const api = {
   getInstallType: () => ipcRenderer.invoke('get-install-type'),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   openLogFile: (filePath: string) => ipcRenderer.invoke('open-log-file', filePath),
+  openConfigFile: (fileName: string, reveal = false) =>
+    ipcRenderer.invoke('open-config-file', fileName, reveal),
   setZoomFactor: (factor: number) => ipcRenderer.invoke('set-zoom-factor', factor)
 }
 

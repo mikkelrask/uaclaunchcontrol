@@ -1,3 +1,4 @@
+import type { SourcePortFamily } from '@shared/schema'
 /** Shared copy for the "sidecar" concept, used consistently everywhere it's toggled. */
 export const SIDECAR_EXPLANATION =
   "A sidecar file only makes sense alongside another mod - it won't do anything if loaded by itself (e.g. a compatibility patch or add-on)."
@@ -15,6 +16,9 @@ export interface AddFormState {
   configTemplate: {
     filePath: string // Source path (for display / re-upload)
     configFile: string // Stored filename in cfgs/
+    name?: string
+    originalFileName?: string
+    sourcePortFamily?: SourcePortFamily
     md5Hash: string // MD5 hash
   } | null
 }
@@ -29,6 +33,9 @@ export interface EditFormState {
   configTemplate: {
     filePath: string
     configFile: string
+    name?: string
+    originalFileName?: string
+    sourcePortFamily?: SourcePortFamily
     md5Hash: string
   } | null
 }

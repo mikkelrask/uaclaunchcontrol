@@ -1,3 +1,4 @@
+import { getScreenshotUrl } from '@/lib/utils'
 import { T, useTranslate } from '@tolgee/react'
 import React from 'react'
 import { IProtocol, IDoomVersion } from '@shared/schema'
@@ -26,16 +27,7 @@ interface GameDetailCardProps {
 }
 
 function getFileTypeLabel(type?: string): string {
-  const map: Record<string, string> = {
-    wad: 'WAD',
-    pk3: 'PK3',
-    pk7: 'PK7',
-    zip: 'ZIP',
-    deh: 'DEH',
-    bex: 'BEX',
-    lmp: 'LMP'
-  }
-  return type ? map[type.toLowerCase()] || type.toUpperCase() : 'MOD'
+  return type ? type.toUpperCase() : 'MOD'
 }
 
 export const GameDetailCard: React.FC<GameDetailCardProps> = ({
@@ -52,13 +44,7 @@ export const GameDetailCard: React.FC<GameDetailCardProps> = ({
     onSettingsClick(protocol.id)
   }
 
-  const displayImagePath = protocol.screenshotPath
-    ? protocol.screenshotPath.startsWith('http') ||
-      protocol.screenshotPath.includes('/') ||
-      protocol.screenshotPath.includes('\\')
-      ? protocol.screenshotPath
-      : `http://localhost:7666/images/${protocol.screenshotPath}`
-    : placeholder
+  const displayImagePath = getScreenshotUrl(protocol.screenshotPath) || placeholder
 
   const files = protocol.files || []
 

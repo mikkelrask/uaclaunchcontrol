@@ -14,7 +14,7 @@ export function useAutoUpdater(): {
   const [updateInfo, setUpdateInfo] = useState<IUpdateInfo | null>(null)
 
   useEffect(() => {
-    api.onUpdateStatus((data: IUpdateInfo) => {
+    return api.onUpdateStatus((data: IUpdateInfo) => {
       setUpdateInfo(data)
 
       switch (data.status) {

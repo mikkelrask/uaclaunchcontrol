@@ -24,6 +24,8 @@ export interface IProtocol {
   files: IModFile[]
   /** Per-protocol isolated config copy. Seeded from a catalog template at creation time. */
   protocolConfig?: ModProtocolConfig
+  /** Previous working copies, retained when replacing a protocol's config. */
+  configHistory?: ModProtocolConfig[]
 }
 
 export type InsertProtocol = Omit<IProtocol, 'id'>
@@ -221,6 +223,9 @@ export interface ModConfigTemplate {
   configFile: string
   /** MD5 hash of the config file content (for change detection) */
   md5Hash: string
+  name?: string
+  originalFileName?: string
+  sourcePortFamily?: SourcePortFamily
 }
 
 /**
@@ -229,10 +234,13 @@ export interface ModConfigTemplate {
  * or created blank/fresh with no originating template.
  */
 export interface ModProtocolConfig {
-  /** Filename in ~/.config/uac/data/cfgs/<protocol-id>.cfg */
+  /** Filename in ~/.config/uac/data/cfgs/ (a distinct working revision per replacement) */
   configFile: string
-  /** MD5 of the template it was seeded from, if any (for staleness detection) */
+  /** MD5 of the original starting template, if any; never reapplied automatically */
   templateHash?: string
+  source?: 'fresh' | 'current' | 'template'
+  sourceName?: string
+  sourcePortFamily?: SourcePortFamily
 }
 
 export interface IAppSettings {

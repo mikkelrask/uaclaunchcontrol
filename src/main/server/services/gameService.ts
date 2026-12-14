@@ -1,9 +1,12 @@
+import { withConfigReferences } from '../storage/config-drafts'
 import path from 'path'
 
 import * as storage from '../storage'
 import { fileService } from './fileService'
 import { IProtocol, IModFile, IDoomVersion, IAppSettings } from '@shared/schema'
 import { MODS_DIR } from '../storage'
+import { storedConfigPath } from '../storage/protocol-configs'
+import fs from 'fs-extra'
 import { debug } from '@shared/debug'
 
 import { createLogger } from '@shared/logger'
@@ -21,7 +24,11 @@ export class GameService {
     return { protocol: { ...protocol, files: files || [] }, files: files || [] }
   }
 
-  async saveProtocol(protocol: IProtocol, files: IModFile[]): Promise<IProtocol | undefined> {
+  async saveProtocol(
+    protocol: IProtocol,
+    files: IModFile[],
+    draftId?: string
+  ): Promise<IProtocol | undefined> {
     try {
       if (!protocol.id) {
         protocol.id = Date.now().toString()
@@ -33,7 +40,7 @@ export class GameService {
         files: files || []
       }
 
-      const saved = await storage.saveProtocol(dataToSave)
+      const saved = await storage.saveProtocol(dataToSave, draftId)
       return saved
     } catch (error: unknown) {
       log.error(`Error saving protocol ${protocol.id}:`, error)
@@ -134,7 +141,19 @@ export class GameService {
     // Add per-protocol config file (-config)
     let configArgs: string[] = []
     if (protocol.protocolConfig?.configFile) {
-      const cfgPath = path.join(storage.CFGS_DIR, protocol.protocolConfig.configFile)
+      const cfgPath = storedConfigPath(protocol.protocolConfig.configFile)
+      if (!(await fs.pathExists(cfgPath)))
+        throw new Error(
+          'The protocol configuration is missing. Replace it in Protocol Settings before launching.'
+        )
+      if (
+        /(?:^|\s)-config(?:\s|=)/i.test(
+          [doomVersion?.args, protocol.launchParameters].filter(Boolean).join(' ')
+        )
+      )
+        throw new Error(
+          'Remove -config from launch parameters before using a private protocol configuration.'
+        )
       configArgs = ['-config', cfgPath]
     }
 
@@ -211,18 +230,20 @@ export class GameService {
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const settings = await storage.getSettings()
-      const { executable, args } = await this.resolveLaunchArgs(protocol, files, settings)
+      return await withConfigReferences(async () => {
+        const { executable, args } = await this.resolveLaunchArgs(protocol, files, settings)
 
-      // Log command for debugging
-      const quotedArgs = args.map((arg) =>
-        arg.includes(' ') && !arg.startsWith('"') ? `"${arg}"` : arg
-      )
-      const quotedExecutable =
-        executable.includes(' ') && !executable.startsWith('"') ? `"${executable}"` : executable
-      debug('Test launch command:', quotedExecutable, quotedArgs.join(' '))
+        // Log command for debugging
+        const quotedArgs = args.map((arg) =>
+          arg.includes(' ') && !arg.startsWith('"') ? `"${arg}"` : arg
+        )
+        const quotedExecutable =
+          executable.includes(' ') && !executable.startsWith('"') ? `"${executable}"` : executable
+        debug('Test launch command:', quotedExecutable, quotedArgs.join(' '))
 
-      const success = await fileService.launchGame(executable, args, 'test')
-      return { success }
+        const success = await fileService.launchGame(executable, args, 'test')
+        return { success }
+      })
     } catch (error: unknown) {
       log.error('Error in test launch:', error)
       return { success: false, message: error instanceof Error ? error.message : String(error) }

@@ -1,3 +1,4 @@
+import { API_BASE } from './lib/api-base'
 import {
   IModFile,
   LocalLibrary,
@@ -45,7 +46,7 @@ export interface IRegistryMod {
   approved_at: number
 }
 
-export const API_BASE = 'http://localhost:7666'
+export { API_BASE } from './lib/api-base'
 
 export interface ScannedPort {
   path: string
@@ -428,14 +429,24 @@ export const api = {
     return handleApiResponse<{ success: boolean }>(response)
   },
 
+  suggestSaveDirectory: async (title: string, draftId: string): Promise<string> => {
+    const response = await fetch(`${API_BASE}/api/protocols/save-directory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, draftId })
+    })
+    return (await handleApiResponse<{ saveDirectory: string }>(response)).saveDirectory
+  },
+
   createProtocol: async (
     protocol: InsertProtocol,
-    files: Omit<IModFile, 'id' | 'modId'>[] = []
+    files: Omit<IModFile, 'id' | 'modId'>[] = [],
+    draftId?: string
   ): Promise<IProtocol> => {
     const response = await fetch(`${API_BASE}/api/protocols`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ protocol, files })
+      body: JSON.stringify({ protocol, files, draftId })
     })
     return handleApiResponse<IProtocol>(response)
   },
@@ -649,8 +660,8 @@ export const api = {
       logTail: string[]
       logFilePath?: string
     }) => void
-  ): void => {
-    window.api.onGameExited(callback)
+  ): (() => void) => {
+    return window.api.onGameExited(callback)
   },
 
   onGameEventDetected: (
@@ -659,8 +670,8 @@ export const api = {
         { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
-  ): void => {
-    window.api.onGameEventDetected(callback)
+  ): (() => void) => {
+    return window.api.onGameEventDetected(callback)
   },
 
   openLogFile: async (filePath: string): Promise<void> => {
@@ -668,15 +679,16 @@ export const api = {
   },
 
   addPlaytime: async (protocolId: string, sessionSeconds: number): Promise<void> => {
-    await fetch(`${API_BASE}/api/protocols/${protocolId}/playtime`, {
+    const response = await fetch(`${API_BASE}/api/protocols/${protocolId}/playtime`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionSeconds })
     })
+    await handleApiResponse(response)
   },
 
-  onUpdateStatus: (callback: (data: IUpdateInfo) => void): void => {
-    window.api.onUpdateStatus(callback)
+  onUpdateStatus: (callback: (data: IUpdateInfo) => void): (() => void) => {
+    return window.api.onUpdateStatus(callback)
   },
 
   checkForUpdates: (): void => {
@@ -787,12 +799,55 @@ export const api = {
 
   // ── Config File API ──────────────────────────────────
 
+  prepareProtocolConfig: async (
+    protocolId: string,
+    sourcePortId: string,
+    choice: import('@shared/protocol-config').ConfigChoice,
+    draftId?: string,
+    title?: string
+  ): Promise<import('@shared/schema').ModProtocolConfig> => {
+    const response = await fetch(`${API_BASE}/api/configs/prepare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocolId, sourcePortId, choice, draftId, title })
+    })
+    return handleApiResponse(response)
+  },
+
+  releaseConfigDraft: async (draftId: string): Promise<void> => {
+    const response = await fetch(`${API_BASE}/api/configs/drafts/release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftId }),
+      keepalive: true
+    })
+    await handleApiResponse(response)
+  },
+
+  snapshotProtocolConfig: async (
+    configFile: string
+  ): Promise<{ hash: string; content: string; fileName: string }> => {
+    const response = await fetch(`${API_BASE}/api/configs/snapshot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ configFile })
+    })
+    return handleApiResponse(response)
+  },
+
+  openConfigFile: async (fileName: string, reveal = false): Promise<void> => {
+    await window.api.openConfigFile(fileName, reveal)
+  },
+
   /** Upload a config file: hash it, copy to cfgs dir, return metadata. */
-  uploadConfigFile: async (filePath: string): Promise<{ hash: string; configFile: string }> => {
+  uploadConfigFile: async (
+    filePath: string,
+    draftId?: string
+  ): Promise<{ hash: string; configFile: string }> => {
     const response = await fetch(`${API_BASE}/api/configs/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath })
+      body: JSON.stringify({ filePath, draftId })
     })
     return handleApiResponse(response)
   },
@@ -831,11 +886,16 @@ export const api = {
   },
 
   /** Write a config file content (for import reconstruction). */
-  writeConfigContent: async (key: string, content: string): Promise<void> => {
+  writeConfigContent: async (
+    key: string,
+    content: string,
+    fileName?: string,
+    draftId?: string
+  ): Promise<void> => {
     const response = await fetch(`${API_BASE}/api/configs/${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, content })
+      body: JSON.stringify({ key, content, fileName, draftId })
     })
     await handleApiResponse<void>(response)
   }

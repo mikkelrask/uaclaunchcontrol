@@ -19,7 +19,12 @@ import { getModFileCatalog, addModFileToCatalog } from '../storage/mod-catalog'
 import { computeFileHashOrThrow, getSettings } from '../storage/core'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import type { ModDownloadEvent, ModDownloadRegistryMeta } from '@shared/modDownload'
-import { isGithubArchiveUrl, isGithubReleaseAsset, isModdbStartPage } from '@shared/mod-download-url'
+import {
+  isGithubArchiveUrl,
+  isGithubReleaseAsset,
+  isModdbStartPage
+} from '@shared/mod-download-url'
+import { formatRegistryName, pickRegistryDownloadUrl } from '@shared/registry-metadata'
 import { getArchiveExtension } from '@shared/archive'
 import { debug } from '@shared/debug'
 import { createLogger } from '@shared/logger'
@@ -36,28 +41,6 @@ interface RegistryMod {
   version: string
   category: string | null
   urls?: { url: string; domain: string }[]
-}
-
-/**
- * A registry family (e.g. "The Abyssal Crown") can bundle several distinct
- * files (e.g. "Abyssal Core", "Abyssal Crown"), each with its own
- * display_name. Using family_name alone as every file's display name makes
- * sibling files indistinguishable in the UI — so whenever a file's
- * display_name differs from its family_name, show both.
- */
-function formatRegistryName(familyName: string, displayName?: string | null): string {
-  if (displayName && displayName !== familyName) {
-    return `${familyName} (${displayName})`
-  }
-  return familyName
-}
-
-/** Prefer the ModDB mirror for a mod's download, else the first URL listed. */
-function pickBestUrl(urls: { url: string; domain: string }[] | undefined): string {
-  if (!urls || urls.length === 0) return ''
-  if (urls.length === 1) return urls[0].url
-  const moddb = urls.find((u) => u.domain.includes('moddb.com'))
-  return moddb ? moddb.url : urls[0].url
 }
 
 /**
@@ -321,7 +304,7 @@ async function finalizeDownload(task: DownloadTask): Promise<void> {
           registry = {
             name: formatRegistryName(registryMod.family_name, registryMod.display_name),
             version: registryMod.version || undefined,
-            url: pickBestUrl(registryMod.urls) || task.url,
+            url: pickRegistryDownloadUrl(registryMod.urls) || task.url,
             category: registryMod.category ?? undefined
           }
         }
@@ -348,7 +331,7 @@ async function finalizeDownload(task: DownloadTask): Promise<void> {
       fileName: path.basename(destPath),
       fileType: getFileType(destPath),
       hashValue,
-      url: registryMod ? pickBestUrl(registryMod.urls) || task.url : task.url,
+      url: registryMod ? pickRegistryDownloadUrl(registryMod.urls) || task.url : task.url,
       name: registryMod
         ? formatRegistryName(registryMod.family_name, registryMod.display_name)
         : path.basename(destPath, ext),

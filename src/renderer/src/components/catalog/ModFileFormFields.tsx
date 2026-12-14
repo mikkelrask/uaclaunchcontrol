@@ -12,7 +12,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { FolderOpen, X } from 'lucide-react'
-import type { IModFile } from '@shared/schema'
+import type { IModFile, SourcePortFamily } from '@shared/schema'
 import type { RequiredModEntry } from '@/lib/catalog/types'
 import { CATEGORIES } from '@shared/categories'
 import type { RequiredModsActions } from '@/lib/catalog/useRequiredModsActions'
@@ -28,6 +28,9 @@ export interface ModFileFormFieldsState {
   configTemplate: {
     filePath: string
     configFile: string
+    name?: string
+    originalFileName?: string
+    sourcePortFamily?: SourcePortFamily
     md5Hash: string
   } | null
   sidecarOnly: boolean
@@ -140,12 +143,12 @@ export function ModFileFormFields<T extends ModFileFormFieldsState>({
       {/* Config Template Section */}
       <div className="space-y-2">
         <div>
-          <Label>{t('catalog.fields.configTemplateOptional', 'Config Template (optional)')}</Label>
+          <Label>{t('config.catalog.attach', 'Attach configuration template (optional)')}</Label>
         </div>
         <p className="text-xs text-app-muted">{configTemplateHelpText}</p>
         <div className="flex gap-2">
           <Input
-            value={form.configTemplate?.filePath || ''}
+            value={form.configTemplate?.originalFileName || form.configTemplate?.filePath || ''}
             readOnly
             placeholder={configTemplatePlaceholder}
             className="bg-app-secondary border-app flex-1 text-xs"
@@ -171,9 +174,58 @@ export function ModFileFormFields<T extends ModFileFormFieldsState>({
           </Button>
         </div>
         {form.configTemplate ? (
-          <p className="text-xs text-green-500 font-mono">
-            MD5: {form.configTemplate.md5Hash.slice(0, 16)}...
-          </p>
+          <div className="space-y-2">
+            <Label htmlFor={`${idPrefix}-template-name`}>
+              {t('config.catalog.name', 'Template name')}
+            </Label>
+            <Input
+              id={`${idPrefix}-template-name`}
+              value={form.configTemplate.name || ''}
+              placeholder={form.configTemplate.originalFileName || form.configTemplate.filePath}
+              className="bg-app-secondary border-app"
+              onChange={(event) =>
+                setForm((previous) => ({
+                  ...previous,
+                  configTemplate: { ...previous.configTemplate!, name: event.target.value }
+                }))
+              }
+            />
+            <Label htmlFor={`${idPrefix}-template-port`}>
+              {t('config.catalog.port', 'Intended source port')}
+            </Label>
+            <Select
+              value={form.configTemplate.sourcePortFamily || 'unspecified'}
+              onValueChange={(value) =>
+                setForm((previous) => ({
+                  ...previous,
+                  configTemplate: {
+                    ...previous.configTemplate!,
+                    sourcePortFamily:
+                      value === 'unspecified' ? undefined : (value as SourcePortFamily)
+                  }
+                }))
+              }
+            >
+              <SelectTrigger
+                id={`${idPrefix}-template-port`}
+                className="bg-app-secondary border-app"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-app-secondary text-app-primary border-app">
+                <SelectItem value="unspecified">
+                  {t('config.choice.unknownPort', 'Source port unspecified')}
+                </SelectItem>
+                {['uzdoom', 'gzdoom', 'zdoom', 'lzdoom', 'zandronum', 'helion', 'other'].map(
+                  (family) => (
+                    <SelectItem key={family} value={family}>
+                      {family}
+                    </SelectItem>
+                  )
+                )}
+              </SelectContent>
+            </Select>
+          </div>
         ) : null}
       </div>
 

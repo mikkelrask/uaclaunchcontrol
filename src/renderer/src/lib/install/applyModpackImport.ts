@@ -21,28 +21,60 @@ export interface ToastLike {
 }
 
 export interface ApplyModpackImportOptions {
-  form: UseFormReturn<z.infer<typeof formSchema>>
+  draftId?: string
+  form: Pick<UseFormReturn<z.infer<typeof formSchema>>, 'setValue' | 'getValues'>
   versions: IDoomVersion[]
   settings: IAppSettings
   setFiles: React.Dispatch<React.SetStateAction<IModFile[]>>
   toast: ToastLike
 }
 
-/**
- * Try to match an imported source port name/family against the configured ports.
- * Falls back to the first non-ignored port.
- */
+/** Release tags can carry a leading v/g; a display name may carry the version in parentheses. */
+function normalizedPortVersion(version: string | undefined): string | undefined {
+  return (
+    version
+      ?.trim()
+      .toLowerCase()
+      .replace(/^[vg](?=\d)/, '') || undefined
+  )
+}
+
+function versionInPortName(name: string | undefined): string | undefined {
+  return name?.match(/\b[vg]?\d+\.\d+(?:\.\d+)*(?:[-+][a-z0-9.-]+)?/i)?.[0]
+}
+
+function installedPortVersion(port: ISourcePort): string | undefined {
+  return normalizedPortVersion(port.version || versionInPortName(port.name))
+}
+
+/** Exact exported family/version wins; defaults break ties and choose compatible fallbacks. */
 export function matchSourcePort(
   sourcePortHint: string | undefined,
-  ports: ISourcePort[]
+  ports: ISourcePort[],
+  versionHint?: string,
+  defaultSourcePortId?: string
 ): ISourcePort | undefined {
-  if (!sourcePortHint || ports.length === 0) return ports.find((p) => !p.ignored) || ports[0]
+  const available = ports.filter((port) => !port.ignored)
+  const preferred = available.find((port) => port.id === defaultSourcePortId)
+  const lower = sourcePortHint?.trim().toLowerCase()
+  if (!lower) return preferred || available[0]
 
-  const lower = sourcePortHint.toLowerCase()
+  const family = lower.match(/^(uzdoom|gzdoom|zdoom|zandronum|lzdoom|helion|other)\b/)?.[1]
+  const candidates = available.filter((port) =>
+    family
+      ? port.family === family
+      : port.family === lower || port.name.toLowerCase().includes(lower)
+  )
+  const wantedVersion = normalizedPortVersion(versionHint || versionInPortName(sourcePortHint))
+  if (wantedVersion) {
+    const exact = candidates.filter((port) => installedPortVersion(port) === wantedVersion)
+    if (exact.length) return exact.find((port) => port.id === defaultSourcePortId) || exact[0]
+  }
   return (
-    ports.find((p) => p.family === lower || p.name.toLowerCase().includes(lower)) ||
-    ports.find((p) => !p.ignored) ||
-    ports[0]
+    candidates.find((port) => port.id === defaultSourcePortId) ||
+    candidates[0] ||
+    preferred ||
+    available[0]
   )
 }
 
@@ -100,7 +132,16 @@ export function matchImportFiles(
     // Attach configTemplate if configHash is present and config content was written
     const configTemplate =
       impFile.configHash && importConfigs?.[impFile.configHash]
-        ? { configFile: `${impFile.configHash}.cfg`, md5Hash: impFile.configHash }
+        ? {
+            configFile: `${impFile.configHash}.cfg`,
+            md5Hash: impFile.configHash,
+            ...(importConfigs[impFile.configHash].sourcePortFamily
+              ? { sourcePortFamily: importConfigs[impFile.configHash].sourcePortFamily }
+              : {}),
+            ...(importConfigs[impFile.configHash].fileName
+              ? { originalFileName: importConfigs[impFile.configHash].fileName }
+              : {})
+          }
         : undefined
 
     if (catalogMatch) {
@@ -135,21 +176,25 @@ export function matchImportFiles(
  */
 export async function applyModpackImport(
   importData: UacModpackImport,
-  { form, versions, settings, setFiles, toast }: ApplyModpackImportOptions
+  { form, versions, settings, setFiles, toast, draftId }: ApplyModpackImportOptions
 ): Promise<void> {
   const { t } = getTranslate('desktop')
 
   const { game, files: importFiles, configs: importConfigs } = importData
 
+  // A bundled protocol config is its own starting point, independent of any mod.
+  const protocolHash = game.protocolConfig?.templateHash
+  const bundled = protocolHash ? importConfigs?.[protocolHash] : undefined
+  if (game.protocolConfig && !bundled)
+    throw new Error(
+      'This modpack references a configuration but does not include its contents. Import the original config file separately, or ask for a new modpack export.'
+    )
+
   // Write embedded config files to disk
   if (importConfigs) {
     const entries = Object.entries(importConfigs)
     for (const [hash, cfg] of entries) {
-      try {
-        await api.writeConfigContent(hash, cfg.content)
-      } catch (err: unknown) {
-        log.warn(`Failed to write config ${hash}:`, err)
-      }
+      await api.writeConfigContent(hash, cfg.content, cfg.fileName, draftId)
     }
     if (entries.length > 0) {
       toast({
@@ -162,6 +207,52 @@ export async function applyModpackImport(
       })
     }
   }
+
+  form.setValue(
+    'includedConfig',
+    bundled && protocolHash
+      ? {
+          hash: protocolHash,
+          name: bundled.name || game.title || 'Imported protocol',
+          sourcePortFamily:
+            bundled.sourcePortFamily ||
+            game.protocolConfig?.sourcePortFamily ||
+            game.sourcePortFamily,
+          sourcePortVersion: game.sourcePortVersion
+        }
+      : undefined
+  )
+  form.setValue(
+    'configTemplates',
+    bundled && protocolHash
+      ? [
+          {
+            configFile: `${protocolHash}.cfg`,
+            md5Hash: protocolHash,
+            name: bundled.name || game.title || 'Imported modpack',
+            originalFileName: bundled.fileName,
+            sourcePortFamily:
+              bundled.sourcePortFamily ||
+              game.protocolConfig?.sourcePortFamily ||
+              game.sourcePortFamily
+          }
+        ]
+      : []
+  )
+  form.setValue(
+    'configChoice',
+    bundled && protocolHash
+      ? {
+          kind: 'template',
+          templateHash: protocolHash,
+          sourceName: bundled.name || game.title || 'Imported modpack',
+          sourcePortFamily:
+            bundled.sourcePortFamily ||
+            game.protocolConfig?.sourcePortFamily ||
+            game.sourcePortFamily
+        }
+      : { kind: 'auto' }
+  )
 
   // Populate form
   form.setValue('title', game.title || '')
@@ -209,8 +300,38 @@ export async function applyModpackImport(
   }
 
   const ports: ISourcePort[] = settings?.sourcePorts || []
-  const matchedPort = matchSourcePort(game.sourcePort, ports)
-  if (matchedPort) form.setValue('sourcePortId', matchedPort.id)
+  const requestedFamily = game.sourcePortFamily || game.protocolConfig?.sourcePortFamily
+  const versionHint = game.sourcePortVersion || versionInPortName(game.sourcePort)
+  const matchedPort = matchSourcePort(
+    requestedFamily || game.sourcePort,
+    ports,
+    versionHint,
+    settings.defaultSourcePortId
+  )
+  form.setValue('sourcePortId', matchedPort?.id || '')
+  let sourcePortNotice: string | undefined
+  if (
+    matchedPort &&
+    ((versionHint && installedPortVersion(matchedPort) !== normalizedPortVersion(versionHint)) ||
+      (requestedFamily && matchedPort.family !== requestedFamily))
+  ) {
+    sourcePortNotice = t(
+      'protocol.share.portFallback',
+      'Requested {requested} is not available among your enabled source ports. Selected {selected}; review the source port under Advanced.',
+      {
+        requested: requestedFamily
+          ? [requestedFamily, versionHint].filter(Boolean).join(' ')
+          : game.sourcePort || versionHint || 'source port',
+        selected: matchedPort.name
+      }
+    )
+  } else if (!matchedPort) {
+    sourcePortNotice = t(
+      'protocol.share.noEnabledPorts',
+      'No enabled source port is available. Add or enable one in Settings before creating this protocol.'
+    )
+  }
+  form.setValue('sourcePortNotice', sourcePortNotice)
 
   const matchedVersion = matchDoomVersion(game.doomVersionSlug, versions)
   if (matchedVersion) {
@@ -254,4 +375,12 @@ export async function applyModpackImport(
       description: t('install.modpack.allFilesMatchedFromCatalog', 'All files matched from catalog')
     })
   }
+  if (sourcePortNotice)
+    toast({
+      title: matchedPort
+        ? 'SYSTEM: source_port_version_unmatched'
+        : 'SYSTEM: source_port_unmatched',
+      description: sourcePortNotice,
+      variant: 'destructive'
+    })
 }

@@ -34,7 +34,7 @@ import GameListCard from '@/components/GameListCard'
 import GameSettingsModal from '@/components/GameSettingsModal'
 import { IProtocol, IDoomVersion, IModFile, IAppSettings } from '@shared/schema'
 import { api } from '@/api'
-import { formatRegistryName } from '@/lib/registryName'
+import { formatRegistryName } from '@shared/registry-metadata'
 import { useToast } from '@/hooks/use-toast'
 import type { IRegistryMod, IIdgamesMod } from '@/api'
 import { REGISTRY_API_URL } from '@shared/registry-config'
@@ -279,12 +279,8 @@ export const GamesPage: React.FC = () => {
     setSelectedProtocolId(null)
   }
 
-  // Server-side search handles the heavy lifting (title, description, mod file names)
-  // This just keeps the protocols passthrough for the sort step below
-  let filteredProtocols = protocols
-
-  // Sort based on selected field and direction
-  filteredProtocols = filteredProtocols.sort((a, b) => {
+  // Server-side search handles filtering. Sort a copy so query-cache data stays immutable.
+  const filteredProtocols = [...protocols].sort((a, b) => {
     // Secondary sort: alphabetical — used as tiebreaker within groups
     const alphaCmp = (a.title || a.name || '').localeCompare(b.title || b.name || '')
 

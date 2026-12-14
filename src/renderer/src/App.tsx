@@ -12,7 +12,11 @@ import RegistryPage from '@/pages/RegistryPage'
 import NotFound from '@/pages/not-found'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api'
-import { dispatchAchievementEvent, buildUnlockToasts } from '@/lib/achievements'
+import {
+  dispatchAchievementEvent,
+  recordProtocolSession,
+  buildUnlockToasts
+} from '@/lib/achievements'
 import type { AchievementEvent } from '@/lib/achievements'
 import { IAppSettings, IInstallType, IProtocol } from '@shared/schema'
 import { debug } from '@shared/debug'
@@ -138,7 +142,7 @@ const App: React.FC = () => {
   useEffect(() => {
     // Listen for version updates from the main process
     if (window.api?.onVersionsUpdated) {
-      window.api.onVersionsUpdated((data) => {
+      return window.api.onVersionsUpdated((data) => {
         debug('[DEBUG] Versions updated, invalidating query...')
         queryClient.invalidateQueries({ queryKey: ['/api/versions'] })
 
@@ -162,28 +166,19 @@ const App: React.FC = () => {
         }
       })
     }
+    return undefined
   }, [toast])
 
   // Listen for game exits (clean or crash) to record playtime and show crash toasts
   useEffect(() => {
     if (window.api?.onGameExited) {
-      window.api.onGameExited(async (data) => {
+      return window.api.onGameExited(async (data) => {
         if (!data.protocolId) return
 
-        // Record playtime (fire-and-forget)
+        // Record playtime before evaluating achievements against the new total.
         if (data.sessionSeconds > 0) {
-          api.addPlaytime(data.protocolId, data.sessionSeconds)
-          // Refresh protocol and player data so playtime updates in UI
-          queryClient.invalidateQueries({ queryKey: ['/api/protocols'] })
-          queryClient.invalidateQueries({ queryKey: ['/api/player-data'] })
-
-          // Dispatch PROTOCOL_EXITED achievement event
           try {
-            const result = await dispatchAchievementEvent({
-              type: 'PROTOCOL_EXITED',
-              protocolId: data.protocolId,
-              sessionSeconds: data.sessionSeconds
-            })
+            const result = await recordProtocolSession(data.protocolId, data.sessionSeconds)
             const unlockToasts = buildUnlockToasts(result)
             for (const t of unlockToasts) {
               toast({
@@ -193,7 +188,7 @@ const App: React.FC = () => {
               })
             }
           } catch (err: unknown) {
-            log.error('Achievement dispatch failed:', err)
+            log.error('Session recording or achievement dispatch failed:', err)
           }
         }
 
@@ -266,6 +261,7 @@ const App: React.FC = () => {
         }
       })
     }
+    return undefined
   }, [toast])
 
   // Listen for gameplay events detected in the live console stream
@@ -273,7 +269,7 @@ const App: React.FC = () => {
   // system — pure flavor, no reward attached.
   useEffect(() => {
     if (!window.api?.onGameEventDetected) return
-    window.api.onGameEventDetected(async (data) => {
+    return window.api.onGameEventDetected(async (data) => {
       if (!data.protocolId) return
 
       const event: AchievementEvent =
