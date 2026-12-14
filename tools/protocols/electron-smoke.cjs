@@ -30,6 +30,15 @@ async function waitFor(expression, description = expression) {
   throw new Error(`Timed out: ${description}`)
 }
 async function click(selector, text) {
+  // Form preparation can temporarily disable a control after typing (for
+  // example, the debounced save-folder lookup). Wait before hit-testing it.
+  await waitFor(
+    `(() => {
+    const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && (${JSON.stringify(text)} === undefined || el.textContent.trim() === ${JSON.stringify(text)}))
+    return element && !element.matches(':disabled') && element.getAttribute('aria-disabled') !== 'true'
+  })()`,
+    `Enabled fixture control: ${text || selector}`
+  )
   const point = await evaluate(`(async () => {
     const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && (${JSON.stringify(text)} === undefined || el.textContent.trim() === ${JSON.stringify(text)}))
     if (!element) throw new Error('Missing fixture control: ' + ${JSON.stringify(selector)})
@@ -85,13 +94,16 @@ async function rectangle(selector) {
     return { x, y, width, height }
   })()`)
 }
-async function capture(name) {
-  if (!screenshotDirectory) return
+async function settleLayout() {
   await evaluate(`(async () => {
     const animations = document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
     await Promise.allSettled(animations.map(animation => animation.finished))
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })()`)
+}
+async function capture(name) {
+  if (!screenshotDirectory) return
+  await settleLayout()
   fs.mkdirSync(screenshotDirectory, { recursive: true })
   // Offscreen Chromium can retire a compositor surface during native resize or
   // zoom. Retry that transient capture failure; interaction assertions still fail normally.
@@ -825,6 +837,7 @@ app.whenReady().then(async () => {
     await capture('bulk-picker')
     window.setSize(1024, 640)
     await waitFor('innerHeight === 640')
+    await settleLayout()
     await waitFor(`(() => {
       const bounds = document.querySelector('${picker}').getBoundingClientRect()
       return bounds.y >= 0 && bounds.bottom <= innerHeight + 1

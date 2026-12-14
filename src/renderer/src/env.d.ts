@@ -6,7 +6,7 @@ import { ModDownloadEvent } from '@shared/modDownload'
 interface ICustomAPI {
   /** First-run flag resolved synchronously at preload load (startup gate). */
   isFirstRun: boolean
-  onVersionsUpdated: (callback: (data?: IVersionData) => void) => void
+  onVersionsUpdated: (callback: (data?: IVersionData) => void) => () => void
   onGameExited: (
     callback: (data: {
       protocolId?: string
@@ -16,16 +16,16 @@ interface ICustomAPI {
       logTail: string[]
       logFilePath?: string
     }) => void
-  ) => void
+  ) => () => void
   onGameEventDetected: (
     callback: (
       data: { protocolId?: string } & (
         { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
-  ) => void
-  onUpdateStatus: (callback: (data: IUpdateInfo) => void) => void
-  onModDownloadStatus: (callback: (data: ModDownloadEvent) => void) => void
+  ) => () => void
+  onUpdateStatus: (callback: (data: IUpdateInfo) => void) => () => void
+  onModDownloadStatus: (callback: (data: ModDownloadEvent) => void) => () => void
   cancelModDownload: (id: string) => Promise<void>
   getAppVersion: () => Promise<string>
   checkForUpdates: () => Promise<void>

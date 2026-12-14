@@ -18,33 +18,43 @@ import { isGeneratedSaveDirectory, suggestSaveDirectory } from './protocol-names
 const log = createLogger('storage/protocols')
 /** Enrich each file in a protocol with catalogue metadata (url, name, version). */
 export async function resolveProtocolFiles(files: IModFile[]): Promise<IModFile[]> {
-  if (files.length === 0) return files
-  try {
-    const catalog = await getModFileCatalog()
-    const byHash = new Map<string, IModFile>()
-    for (const entry of catalog) {
-      if (entry.hashValue) {
-        byHash.set(entry.hashValue, entry)
-      }
+  return createProtocolFileResolver()(files)
+}
+
+function indexCatalog(catalog: IModFile[]): Map<string, IModFile> {
+  const byHash = new Map<string, IModFile>()
+  for (const entry of catalog) {
+    if (entry.hashValue) byHash.set(entry.hashValue, entry)
+  }
+  return byHash
+}
+
+/** Reuse one catalogue snapshot per list read, without caching across requests. */
+function createProtocolFileResolver(): (files: IModFile[]) => Promise<IModFile[]> {
+  let catalogByHash: Promise<Map<string, IModFile>> | undefined
+  return async (files) => {
+    if (files.length === 0) return files
+    try {
+      const byHash = await (catalogByHash ??= getModFileCatalog().then(indexCatalog))
+      return await Promise.all(
+        files.map(async (f) => {
+          const catalogEntry = f.hashValue ? byHash.get(f.hashValue) : undefined
+          if (!catalogEntry) return resolveLinkedFile(f)
+          return {
+            ...f,
+            filePath: catalogEntry.filePath,
+            storage: catalogEntry.storage,
+            availability: catalogEntry.availability,
+            libraryName: catalogEntry.libraryName,
+            url: f.url || catalogEntry.url || '',
+            name: f.name || catalogEntry.name || '',
+            version: f.version || catalogEntry.version || ''
+          }
+        })
+      )
+    } catch {
+      return files.map((f) => (f.storage ? { ...f, filePath: '', availability: 'offline' } : f))
     }
-    return await Promise.all(
-      files.map(async (f) => {
-        const catalogEntry = f.hashValue ? byHash.get(f.hashValue) : undefined
-        if (!catalogEntry) return resolveLinkedFile(f)
-        return {
-          ...f,
-          filePath: catalogEntry.filePath,
-          storage: catalogEntry.storage,
-          availability: catalogEntry.availability,
-          libraryName: catalogEntry.libraryName,
-          url: f.url || catalogEntry.url || '',
-          name: f.name || catalogEntry.name || '',
-          version: f.version || catalogEntry.version || ''
-        }
-      })
-    )
-  } catch {
-    return files.map((f) => (f.storage ? { ...f, filePath: '', availability: 'offline' } : f))
   }
 }
 
@@ -127,6 +137,7 @@ export async function getProtocols(): Promise<IProtocol[]> {
       return protocols
     }
     const filenames = await fs.readdir(targetDir)
+    const resolveFiles = createProtocolFileResolver()
 
     for (const filename of filenames) {
       if (filename.endsWith('.json')) {
@@ -137,7 +148,7 @@ export async function getProtocols(): Promise<IProtocol[]> {
           if (!Array.isArray(protocol.files)) {
             protocol.files = []
           }
-          protocol.files = await resolveProtocolFiles(protocol.files)
+          protocol.files = await resolveFiles(protocol.files)
           protocols.push(protocol as IProtocol)
         } catch (err: unknown) {
           log.error(`Error reading protocol file ${filename}:`, err)

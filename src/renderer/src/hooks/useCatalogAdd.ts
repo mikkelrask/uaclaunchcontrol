@@ -1,17 +1,18 @@
+import { processRequiredMods } from '@/lib/catalog/processRequiredMods'
 import { getTranslate } from '@/lib/i18n'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/hooks/use-toast'
 import { api, IRegistryMod } from '@/api'
 import { dispatchAchievementEvent, buildUnlockToasts } from '@/lib/achievements'
-import { formatRegistryName } from '@/lib/registryName'
+import { formatRegistryName } from '@shared/registry-metadata'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import { ARCHIVE_EXTENSIONS, getArchiveExtension } from '@shared/archive'
 import { debug } from '@shared/debug'
 import { parseBatContent, resolveRelativePaths, deriveFileType } from '@/lib/install/parsers'
 import { useRequiredModsActions } from '@/lib/catalog/useRequiredModsActions'
 import { sortRequiredModOrder } from '@/lib/catalog/requiredModOrder'
-import type { RequiredModEntry, AddFormState } from '@/lib/catalog/types'
+import type { AddFormState } from '@/lib/catalog/types'
 import type { IModFile, IAppSettings } from '@shared/schema'
 
 import { withProtocolOffer } from '@/components/catalog/importNotification'
@@ -85,47 +86,6 @@ export function useCatalogAdd({
   const selectableFilesForAdd = availableRequiredFiles.filter(
     (f) => !addForm.loadOrder.some((r) => r.hash === f.hashValue)
   )
-
-  const processRequiredMods = async (
-    requiredMods: RequiredModEntry[],
-    mainHash?: string
-  ): Promise<Record<string, number>> => {
-    const result: Record<string, number> = {}
-
-    for (const req of requiredMods) {
-      if (req.isMain) {
-        if (mainHash) {
-          result[mainHash] = req.offset
-        }
-        continue
-      }
-
-      if (req.isNew && req.filePath) {
-        // Hash the source; addToCatalog copies it into the mods dir only when
-        // this content isn't catalogued yet.
-        const hash = await api.computeHash(req.filePath)
-        if (!hash) continue
-
-        const fileName = req.filePath.split(/[\\/]/).pop() || req.filePath
-        const reqFileType = deriveFileType(fileName.split('.').pop()?.toUpperCase() || '')
-
-        await api.addToCatalog({
-          name: req.name,
-          filePath: req.filePath,
-          fileType: reqFileType,
-          fileName: fileName,
-          hashValue: hash,
-          sidecarOnly: req.sidecarOnly
-        })
-
-        result[hash] = req.offset
-      } else if (req.hash) {
-        result[req.hash] = req.offset
-      }
-    }
-
-    return result
-  }
 
   const completeImport = async (file: IModFile): Promise<void> => {
     const freshCatalog = await api.getModFileCatalog()

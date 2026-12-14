@@ -1,3 +1,4 @@
+import { getScreenshotUrl } from '@/lib/utils'
 import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
 import { Label } from '@/components/ui/label'
@@ -61,15 +62,7 @@ export function ProtocolScreenshotPicker({
     }
   }
 
-  const displayImagePath =
-    screenshotPath &&
-    (screenshotPath.startsWith('http') ||
-      screenshotPath.includes('/') ||
-      screenshotPath.includes('\\'))
-      ? screenshotPath
-      : screenshotPath
-        ? `http://localhost:7666/images/${screenshotPath}`
-        : placeholder
+  const displayImagePath = getScreenshotUrl(screenshotPath) || placeholder
 
   return (
     <div className={compact ? 'w-28 sm:w-36 shrink-0 pt-0.5' : 'w-1/3'}>

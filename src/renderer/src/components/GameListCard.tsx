@@ -1,3 +1,4 @@
+import { getScreenshotUrl } from '@/lib/utils'
 import { useTranslate } from '@tolgee/react'
 import React from 'react'
 import { IProtocol, IDoomVersion } from '@shared/schema'
@@ -28,13 +29,7 @@ export const GameListCard: React.FC<GameListCardProps> = ({
     onSettingsClick(protocol.id)
   }
 
-  const displayImagePath = protocol.screenshotPath
-    ? protocol.screenshotPath.startsWith('http') ||
-      protocol.screenshotPath.includes('/') ||
-      protocol.screenshotPath.includes('\\')
-      ? protocol.screenshotPath
-      : `http://localhost:7666/images/${protocol.screenshotPath}`
-    : placeholder
+  const displayImagePath = getScreenshotUrl(protocol.screenshotPath) || placeholder
 
   const truncatedDescription = protocol.description
     ? protocol.description.length > 100

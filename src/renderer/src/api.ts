@@ -1,3 +1,4 @@
+import { API_BASE } from './lib/api-base'
 import {
   IModFile,
   LocalLibrary,
@@ -45,7 +46,7 @@ export interface IRegistryMod {
   approved_at: number
 }
 
-export const API_BASE = 'http://localhost:7666'
+export { API_BASE } from './lib/api-base'
 
 export interface ScannedPort {
   path: string
@@ -659,8 +660,8 @@ export const api = {
       logTail: string[]
       logFilePath?: string
     }) => void
-  ): void => {
-    window.api.onGameExited(callback)
+  ): (() => void) => {
+    return window.api.onGameExited(callback)
   },
 
   onGameEventDetected: (
@@ -669,8 +670,8 @@ export const api = {
         { type: 'MAP_REACHED'; mapName: string } | { type: 'CHEAT_ACTIVATED'; cheat: string }
       )
     ) => void
-  ): void => {
-    window.api.onGameEventDetected(callback)
+  ): (() => void) => {
+    return window.api.onGameEventDetected(callback)
   },
 
   openLogFile: async (filePath: string): Promise<void> => {
@@ -685,8 +686,8 @@ export const api = {
     })
   },
 
-  onUpdateStatus: (callback: (data: IUpdateInfo) => void): void => {
-    window.api.onUpdateStatus(callback)
+  onUpdateStatus: (callback: (data: IUpdateInfo) => void): (() => void) => {
+    return window.api.onUpdateStatus(callback)
   },
 
   checkForUpdates: (): void => {

@@ -26,7 +26,7 @@ import { useFileReorder } from '@/hooks/useFileReorder'
 import { deriveFileType } from '@/lib/install/parsers'
 import { getArchiveExtension } from '@shared/archive'
 import { api, type IRegistryMod } from '@/api'
-import { formatRegistryName } from '@/lib/registryName'
+import { formatRegistryName, pickRegistryDownloadUrl } from '@shared/registry-metadata'
 import { REGISTRY_API_URL } from '@shared/registry-config'
 import { CATEGORIES } from '@shared/categories'
 import type { ModDownloadRegistryMeta } from '@shared/modDownload'
@@ -122,14 +122,6 @@ export function ArchiveImportModal({
     }
   }
 
-  const pickBestUrl = (urls: { url: string; domain: string }[]): string => {
-    if (urls.length === 0) return ''
-    if (urls.length === 1) return urls[0].url
-    const moddb = urls.find((u) => u.domain.includes('moddb.com'))
-    if (moddb) return moddb.url
-    return urls[0].url
-  }
-
   const submitToRegistry = (
     hash: string,
     name: string,
@@ -213,7 +205,7 @@ export function ArchiveImportModal({
               index: i,
               name: formatRegistryName(data.family_name, data.display_name),
               version: data.version || '',
-              url: pickBestUrl(data.urls),
+              url: pickRegistryDownloadUrl(data.urls),
               category: data.category || ''
             })
           }
@@ -268,7 +260,7 @@ export function ArchiveImportModal({
             setImportName(formatRegistryName(data.family_name, data.display_name))
           if (data.version) setImportVersion(data.version)
           if (data.category) setImportCategory(data.category)
-          const url = pickBestUrl(data.urls)
+          const url = pickRegistryDownloadUrl(data.urls)
           if (url) setImportUrl(url)
         }
       } catch {

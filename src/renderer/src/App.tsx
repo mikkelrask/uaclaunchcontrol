@@ -138,7 +138,7 @@ const App: React.FC = () => {
   useEffect(() => {
     // Listen for version updates from the main process
     if (window.api?.onVersionsUpdated) {
-      window.api.onVersionsUpdated((data) => {
+      return window.api.onVersionsUpdated((data) => {
         debug('[DEBUG] Versions updated, invalidating query...')
         queryClient.invalidateQueries({ queryKey: ['/api/versions'] })
 
@@ -162,12 +162,13 @@ const App: React.FC = () => {
         }
       })
     }
+    return undefined
   }, [toast])
 
   // Listen for game exits (clean or crash) to record playtime and show crash toasts
   useEffect(() => {
     if (window.api?.onGameExited) {
-      window.api.onGameExited(async (data) => {
+      return window.api.onGameExited(async (data) => {
         if (!data.protocolId) return
 
         // Record playtime (fire-and-forget)
@@ -266,6 +267,7 @@ const App: React.FC = () => {
         }
       })
     }
+    return undefined
   }, [toast])
 
   // Listen for gameplay events detected in the live console stream
@@ -273,7 +275,7 @@ const App: React.FC = () => {
   // system — pure flavor, no reward attached.
   useEffect(() => {
     if (!window.api?.onGameEventDetected) return
-    window.api.onGameEventDetected(async (data) => {
+    return window.api.onGameEventDetected(async (data) => {
       if (!data.protocolId) return
 
       const event: AchievementEvent =

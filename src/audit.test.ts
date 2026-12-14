@@ -41,7 +41,15 @@ describe('npm audit', () => {
       result.error?.message || result.stderr || 'npm audit failed to run'
     ).not.toBeNull()
 
-    const audit = JSON.parse(result.stdout) as { vulnerabilities?: Record<string, AuditVuln> }
+    expect(result.stdout.trim(), result.stderr || 'npm audit returned no report').not.toBe('')
+    const audit = JSON.parse(result.stdout) as {
+      error?: unknown
+      vulnerabilities?: Record<string, AuditVuln>
+    }
+    // Registry/network failures return an error object, not a vulnerability
+    // report. Treating an absent vulnerabilities map as {} would pass falsely.
+    expect(audit.error, result.stderr || 'npm audit could not complete').toBeUndefined()
+    expect(audit.vulnerabilities, 'npm audit returned no vulnerability report').toBeDefined()
     const entries = Object.entries(audit.vulnerabilities ?? {})
 
     // Packages whose advisory (or a dependency chain through them) is accepted.

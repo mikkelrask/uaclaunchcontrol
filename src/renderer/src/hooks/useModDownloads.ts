@@ -27,7 +27,7 @@ export function useModDownloads(): UseModDownloadsReturn {
   useEffect(() => {
     const timers = dismissTimers.current
 
-    window.api.onModDownloadStatus((event) => {
+    const unsubscribe = window.api.onModDownloadStatus((event) => {
       setDownloads((prev) => ({ ...prev, [event.id]: event }))
       if (event.state === 'started') {
         setFileNames((prev) => ({ ...prev, [event.id]: event.fileName }))
@@ -60,6 +60,7 @@ export function useModDownloads(): UseModDownloadsReturn {
     })
 
     return () => {
+      unsubscribe()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }

@@ -187,7 +187,7 @@ function useToast(): State & { toast: typeof toast; dismiss: (toastId?: string) 
         listeners.splice(index, 1)
       }
     }
-  }, [state])
+  }, [])
 
   return {
     ...state,
