@@ -48,29 +48,32 @@ export const CrashLogDialog: React.FC<CrashLogDialogProps> = ({ data, onClose })
 
   return (
     <Dialog open={!!data} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="bg-app-primary shadow-2xl border-app max-w-2xl p-0 overflow-hidden">
-        <div className="flex items-center gap-3 p-4 border-b border-app bg-app-secondary">
-          <div className="p-2 bg-destructive/10 rounded-md">
+      <DialogContent className="bg-app-primary shadow-2xl border-app flex flex-col gap-0 w-[calc(100%-2rem)] max-w-4xl max-h-[calc(100dvh-2rem)] p-0 overflow-hidden">
+        <div className="flex min-w-0 shrink-0 items-center gap-3 p-4 pr-12 border-b border-app bg-app-secondary">
+          <div className="shrink-0 p-2 bg-destructive/10 rounded-md">
             <ScrollText className="w-5 h-5 text-destructive" />
           </div>
-          <div>
-            <DialogTitle className="text-xl font-bold tracking-tight text-app-primary lowercase">
+          <div className="min-w-0">
+            <DialogTitle
+              className="line-clamp-2 text-xl font-bold tracking-tight text-app-primary lowercase [overflow-wrap:anywhere]"
+              title={data?.protocolName || 'unknown_protocol'}
+            >
               crash_log — {data?.protocolName || 'unknown_protocol'}
             </DialogTitle>
-            <DialogDescription className="text-xs font-semibold font-mono text-app-muted uppercase tracking-widest opacity-80">
+            <DialogDescription className="text-xs font-semibold font-mono text-app-muted uppercase tracking-widest opacity-80 [overflow-wrap:anywhere]">
               Terminated with {codeStr} after {data?.sessionSeconds ?? 0}s
             </DialogDescription>
           </div>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="min-h-0 min-w-0 overflow-y-auto p-4 space-y-3">
           {hint && (
-            <div className="text-sm text-app-primary bg-accent-highlight/10 border border-accent-highlight/30 rounded-lg p-3">
+            <div className="text-sm text-app-primary bg-accent-highlight/10 border border-accent-highlight/30 rounded-lg p-3 [overflow-wrap:anywhere]">
               {hint}
             </div>
           )}
 
-          <pre className="text-xs font-mono text-app-primary bg-app-secondary border border-app rounded-lg p-3 max-h-80 overflow-y-auto overflow-x-auto whitespace-pre-wrap">
+          <pre className="min-w-0 w-full max-w-full text-xs font-mono text-app-primary bg-app-secondary border border-app rounded-lg p-3 max-h-80 overflow-auto whitespace-pre-wrap">
             {data?.logTail.length ? data.logTail.join('\n') : 'No console output captured.'}
           </pre>
         </div>
