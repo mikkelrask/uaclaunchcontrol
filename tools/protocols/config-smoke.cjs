@@ -741,7 +741,14 @@ app.whenReady().then(async () => {
       false,
       'Disabled Install preview is visible'
     )
-    await evaluate("location.hash = '/'")
+    // Visit Mod Files through the real shortcut, then return to Launch.
+    // Hash navigation retains this query parameter until a caller replaces it.
+    await key('M')
+    await waitFor(
+      `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Mod Files' && tab.getAttribute('aria-selected') === 'true')`
+    )
+    assert.equal(await evaluate(`new URLSearchParams(location.search).get('tab')`), 'files')
+    await key('L')
     await waitFor(
       `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'ADJUST')`
     )
@@ -776,6 +783,10 @@ app.whenReady().then(async () => {
     await click('[data-testid="protocol-more-actions"]')
     await click('[role="menuitem"]', 'Clone protocol…')
     await waitFor(`location.hash === '#/install' && !document.querySelector('[role="dialog"]')`)
+    await waitFor(
+      `[...document.querySelectorAll('[role="tab"]')].some(tab => tab.textContent.trim() === 'Configuration' && tab.getAttribute('aria-selected') === 'true')`,
+      'Cloning must open Configuration after visiting Mod Files'
+    )
     await waitFor(
       `document.querySelector('input[name="title"]')?.value === ${JSON.stringify(original.title + ' (2)')}`
     )

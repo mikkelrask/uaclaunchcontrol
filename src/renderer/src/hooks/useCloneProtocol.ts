@@ -27,7 +27,8 @@ export function useCloneProtocol({ prepareProtocol, onClose, ...source }: Option
     onSuccess: (document) => {
       setPendingProtocolImport(document, 'clone')
       onClose()
-      navigate('/install')
+      // Hash navigation preserves an earlier tab query unless explicitly replaced.
+      navigate('/install?tab=install')
     },
     onError: (error) => {
       toast({
