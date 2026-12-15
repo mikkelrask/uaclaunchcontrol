@@ -198,6 +198,7 @@ let failSnapshot = false
 let failPrepare = true
 
 let saved
+let extraProtocols = []
 const catalogSaves = [],
   preparations = [],
   launches = [],
@@ -412,7 +413,7 @@ app.whenReady().then(async () => {
         saved = { ...body.protocol, files: body.files }
         saves.push(body)
         result = saved
-      } else if (url.pathname === '/api/protocols') result = saved ? [saved] : []
+      } else if (url.pathname === '/api/protocols') result = saved ? [saved, ...extraProtocols] : []
       else if (url.pathname.startsWith('/api/protocols/') && request.method === 'GET')
         result = { protocol: saved, files: saved.files }
       return new Response(JSON.stringify(result), {
@@ -752,9 +753,97 @@ app.whenReady().then(async () => {
       false,
       'Disabled editor preview is visible'
     )
+
+    // Clone uses the current editor state but never saves changes to the source.
+    const original = structuredClone(saved)
+    const savesBeforeClone = saves.length
+    failSnapshot = true
+    await click('[data-testid="protocol-more-actions"]')
+    await capture('protocol-clone-menu')
+    await click('[role="menuitem"]', 'Clone protocol…')
+    await waitFor(`document.body.textContent.includes('Could not clone protocol')`)
+    assert.equal(await evaluate('location.hash'), '#/')
+    assert(await evaluate(`!!document.querySelector('[role="dialog"]')`))
+    assert.equal(saves.length, savesBeforeClone)
+    assert.deepEqual(saved, original)
+    failSnapshot = false
+
+    // Include a collision outside the currently rendered list to verify a fresh,
+    // unfiltered lookup; unsaved editor fields should arrive in the new setup.
+    extraProtocols = [{ ...original, id: 'existing-clone', title: original.title + ' (1)' }]
+    await fill('[role="dialog"] textarea[name="description"]', 'Unsaved clone description')
+    await fill('[role="dialog"] input[name="launchParameters"]', '-skill 5')
+    await click('[data-testid="protocol-more-actions"]')
+    await click('[role="menuitem"]', 'Clone protocol…')
+    await waitFor(`location.hash === '#/install' && !document.querySelector('[role="dialog"]')`)
+    await waitFor(
+      `document.querySelector('input[name="title"]')?.value === ${JSON.stringify(original.title + ' (2)')}`
+    )
+    await waitFor(
+      `document.querySelectorAll('[data-testid="protocol-file-list"] [data-drag-index]').length === 2`
+    )
+    assert.equal(saves.length, savesBeforeClone, 'Cloning saved before review')
+    assert.deepEqual(saved, original, 'Cloning changed the original protocol')
+    assert.equal(
+      await evaluate(`document.querySelector('textarea[name="description"]').value`),
+      'Unsaved clone description'
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[data-testid="protocol-advanced-toggle"]').getAttribute('aria-expanded')`
+      ),
+      'false'
+    )
+    await capture('protocol-clone-ready')
+
+    // Abandoning the draft leaves no additional saved protocol.
+    await evaluate("location.hash = '/'")
+    await editProtocol()
+    assert.equal(saves.length, savesBeforeClone)
+    assert.deepEqual(saved, original)
+
+    // Retrying creates a separate protocol, with its own working config and saves.
+    await click('[data-testid="protocol-more-actions"]')
+    await click('[role="menuitem"]', 'Clone protocol…')
+    await waitFor(`location.hash === '#/install'`)
+    await waitFor(
+      `document.querySelector('input[name="title"]')?.value === ${JSON.stringify(original.title + ' (2)')}`
+    )
+    await waitFor(
+      `document.querySelectorAll('[data-testid="protocol-file-list"] [data-drag-index]').length === 2`
+    )
+    await click('[data-testid="protocol-advanced-toggle"]')
+    await waitFor(
+      `document.querySelector('input[name="saveDirectory"]').value === '/fixture/saves/config-smoke-protocol-2'`
+    )
+    await waitFor(
+      `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Create Protocol' && !button.disabled)`
+    )
+    await click('button', 'Create Protocol')
+    await waitFor(`location.hash === '#/'`)
+    assert.equal(saves.length, savesBeforeClone + 1)
+    assert.notEqual(saved.id, original.id)
+    assert.equal(saved.title, original.title + ' (2)')
+    assert.equal(
+      saved.description,
+      original.description,
+      'Abandoned edits leaked into the next clone'
+    )
+    assert.equal(saved.doomVersionId, original.doomVersionId)
+    assert.equal(saved.sourcePortId, original.sourcePortId)
+    assert.equal(saved.launchParameters, original.launchParameters)
+    assert.notEqual(saved.saveDirectory, original.saveDirectory)
+    assert.deepEqual(
+      saved.files.map((file) => file.hashValue),
+      original.files.map((file) => file.hashValue)
+    )
+    assert.notEqual(saved.protocolConfig.configFile, original.protocolConfig.configFile)
+    assert.equal(contents.get(saved.protocolConfig.configFile), 'mouse3=bundled-custom')
+    contents.set(saved.protocolConfig.configFile, 'mouse3=clone-only')
+    assert.equal(contents.get(original.protocolConfig.configFile), 'mouse3=bundled-custom')
     assert.equal(errors.length, 0)
     console.log(
-      'Config smoke passed: collapsed Advanced defaults, responsive editor layout, failed-copy protection, multiple-template selection, Test/Save reuse, cancellation, replacement/history restore, standalone import and working-copy export.'
+      'Config smoke passed: collapsed Advanced defaults, responsive editor layout, failed-copy protection, multiple-template selection, Test/Save reuse, cancellation, replacement/history restore, standalone import, working-copy export and cloning with unsaved edits, name collisions, cancellation and separate configs/saves.'
     )
     clearTimeout(deadline)
     app.exit(0)
