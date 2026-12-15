@@ -3,14 +3,14 @@ import type { UacModpackImport } from './install/types'
 import { PROTOCOL_EXTENSION, PROTOCOL_VERSION } from './install/protocolDocument'
 import { slugify } from './utils'
 
-interface ExportSource {
+export interface ProtocolExportSource {
   protocol: IProtocol
   files: InsertModFile[]
   doomVersions?: IDoomVersion[]
   sourcePorts: ISourcePort[]
   defaultSourcePortId?: string
 }
-interface ExportFiles {
+export interface ProtocolExportAssets {
   snapshotProtocolConfig: (
     fileName: string
   ) => Promise<{ hash: string; content: string; fileName: string }>
@@ -21,8 +21,8 @@ interface ExportFiles {
 
 /** A share is a recipe plus the active settings snapshot, never a set of starter templates. */
 export async function buildProtocolExport(
-  { protocol, files, doomVersions, sourcePorts, defaultSourcePortId }: ExportSource,
-  assets: ExportFiles
+  { protocol, files, doomVersions, sourcePorts, defaultSourcePortId }: ProtocolExportSource,
+  assets: ProtocolExportAssets
 ) {
   const title = protocol.title || protocol.name || 'protocol'
   const slug = slugify(title) || 'protocol'

@@ -40,6 +40,7 @@ import type { ConfigChoice } from '@shared/protocol-config'
 import type { ModConfigTemplate } from '@shared/schema'
 import { useProtocolActions } from '@/hooks/useProtocolActions'
 import { useExportModpack } from '@/hooks/useExportModpack'
+import { useCloneProtocol } from '@/hooks/useCloneProtocol'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -48,7 +49,16 @@ import {
   DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
 import { LaunchCommandPreview } from './install/LaunchCommandPreview'
-import { Download, Gamepad2, Trash2, Save, Play, ChevronDown, MoreHorizontal } from 'lucide-react'
+import {
+  Copy,
+  Download,
+  Gamepad2,
+  Trash2,
+  Save,
+  Play,
+  ChevronDown,
+  MoreHorizontal
+} from 'lucide-react'
 import { slugify, buildLaunchCommand } from '@/lib/utils'
 
 interface GameSettingsModalProps {
@@ -104,16 +114,6 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
       JSON.stringify(files) !== JSON.stringify(initialFiles),
     [protocol, files, initialProtocol, initialFiles, configChanged]
   )
-
-  // Guard outside-click/Escape dismissal when there are unsaved changes
-  useEffect(() => {
-    registerAttemptClose((event: Event) => {
-      if (isDirty) {
-        event.preventDefault()
-        setShowDiscardConfirm(true)
-      }
-    })
-  }, [isDirty, registerAttemptClose])
 
   const { data: settings } = useQuery<IAppSettings>({
     queryKey: ['/api/settings'],
@@ -191,6 +191,27 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
     prepareProtocol,
     defaultSourcePortId
   )
+
+  const { handleClone, isCloning } = useCloneProtocol({
+    protocol,
+    files,
+    doomVersions,
+    sourcePorts,
+    prepareProtocol,
+    defaultSourcePortId,
+    onClose
+  })
+
+  // Keep the draft alive while taking its snapshot, and protect other unsaved edits.
+  useEffect(() => {
+    registerAttemptClose((event: Event) => {
+      if (isCloning) event.preventDefault()
+      else if (isDirty) {
+        event.preventDefault()
+        setShowDiscardConfirm(true)
+      }
+    })
+  }, [isDirty, isCloning, registerAttemptClose])
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -358,7 +379,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
                 activeConfig={config.activeConfig}
                 hasExistingConfig={!!protocol.protocolConfig}
                 error={config.error}
-                disabled={config.isPreparing || isSaving || isLaunching}
+                disabled={config.isPreparing || isSaving || isLaunching || isCloning}
                 onImport={(template) =>
                   setConfigTemplates((previous) => [
                     ...previous.filter((c) => c.md5Hash !== template.md5Hash),
@@ -416,8 +437,19 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
             className="bg-app-secondary text-app-primary border-app"
           >
             <DropdownMenuItem
+              onSelect={handleClone}
+              disabled={isCloning || config.isPreparing || isSaving || isLaunching || isDeleting}
+            >
+              <Copy className="h-4 w-4" />
+              {isCloning
+                ? t('protocol.clone.cloning', 'Cloning…')
+                : t('protocol.clone.action', 'Clone protocol…')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
               onSelect={() => void handleExport()}
-              disabled={files.length === 0 || config.isPreparing || isSaving || isLaunching}
+              disabled={
+                files.length === 0 || config.isPreparing || isSaving || isLaunching || isCloning
+              }
             >
               <Download className="h-4 w-4" />
               {t('protocol.share.exportProtocol', 'Export protocol…')}
@@ -425,7 +457,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
             <DropdownMenuSeparator className="bg-app-primary" />
             <DropdownMenuItem
               onSelect={() => setShowDeleteConfirm(true)}
-              disabled={isDeleting || isSaving || isLaunching || config.isPreparing}
+              disabled={isDeleting || isSaving || isLaunching || config.isPreparing || isCloning}
               className="text-red-400"
             >
               <Trash2 className="h-4 w-4" />
@@ -438,7 +470,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
             variant="outline"
             onClick={handleSave}
             className="bg-app-primary hover:bg-app-hover text-app-primary border-app"
-            disabled={isSaving || config.isPreparing || isLaunching}
+            disabled={isSaving || config.isPreparing || isLaunching || isCloning}
           >
             <Save className="w-4 h-4 mr-1.5" />
             {t('library.editor.saveChanges', 'Save Changes')}
@@ -446,7 +478,7 @@ const GameSettingsContent: React.FC<GameSettingsContentProps> = ({
           <Button
             onClick={handleLaunch}
             className="bg-accent-highlight hover:opacity-90 text-white"
-            disabled={isLaunching || config.isPreparing || isSaving}
+            disabled={isLaunching || config.isPreparing || isSaving || isCloning}
           >
             <Play className="w-4 h-4 mr-1.5 fill-current" />
             {isLaunching
