@@ -65,11 +65,18 @@ describe('pendingProtocolImport', () => {
 
   it('consume returns the stashed import and clears it', () => {
     setPendingProtocolImport(VALID_IMPORT)
-    expect(consumePendingProtocolImport()).toBe(VALID_IMPORT)
+    expect(consumePendingProtocolImport()).toEqual({ document: VALID_IMPORT, source: 'registry' })
     expect(consumePendingProtocolImport()).toBeNull()
   })
 
   it('returns null when nothing is stashed', () => {
     expect(consumePendingProtocolImport()).toBeNull()
+  })
+
+  it('keeps clone provenance outside the portable document and consumes it once', () => {
+    setPendingProtocolImport(VALID_IMPORT, 'clone')
+    expect(consumePendingProtocolImport()).toEqual({ document: VALID_IMPORT, source: 'clone' })
+    expect(consumePendingProtocolImport()).toBeNull()
+    expect(VALID_IMPORT).not.toHaveProperty('source')
   })
 })

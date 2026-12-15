@@ -182,14 +182,15 @@ export const InstallPage: React.FC = () => {
     return () => window.removeEventListener(PROTOCOL_FILES_PREFILL_EVENT, applySelection)
   }, [toast])
 
-  // Registry handoff: "Install Protocol" in the registry page stashes the
-  // parsed export and navigates here; apply it like a JSON drop once
+  // Registry installs and local clones stash a document and navigate here.
+  // Apply it like a JSON drop once
   // versions/settings have loaded (needed to match port and version).
   useEffect(() => {
     if (versions.length === 0 || !(settings as IAppSettings)?.sourcePorts?.length) return
     const pending = consumePendingProtocolImport()
     if (!pending) return
-    void applyModpackImport(pending, {
+    const { document, source } = pending
+    void applyModpackImport(document, {
       draftId,
       form,
       versions,
@@ -199,12 +200,19 @@ export const InstallPage: React.FC = () => {
     })
       .then(async () => {
         toast({
-          title: 'SYSTEM: registry_import',
-          description: t(
-            'install.page.importedFromTheRegistryReviewThenCreate',
-            'Imported "{title}" from the registry — review, then create.',
-            { title: String(pending.game.title) }
-          )
+          title: source === 'clone' ? 'SYSTEM: clone_protocol' : 'SYSTEM: registry_import',
+          description:
+            source === 'clone'
+              ? t(
+                  'protocol.clone.ready',
+                  '"{title}" is ready to edit. Create it to keep a separate protocol with its own saves.',
+                  { title: document.game.title }
+                )
+              : t(
+                  'install.page.importedFromTheRegistryReviewThenCreate',
+                  'Imported "{title}" from the registry — review, then create.',
+                  { title: document.game.title }
+                )
         })
 
         // Offer to auto-download the missing files the app can fetch itself
@@ -213,7 +221,7 @@ export const InstallPage: React.FC = () => {
         // ordered list, so re-derive it — matchImportFiles is pure and
         // deterministic, so this matches exactly what's in the form.
         const catalog = await api.getModFileCatalog()
-        const { files: orderedFiles } = matchImportFiles(pending.files, catalog, pending.configs)
+        const { files: orderedFiles } = matchImportFiles(document.files, catalog, document.configs)
         const registryFiles = orderedFiles.map((file) => ({
           ...file,
           registryHash: file.hashValue
@@ -226,13 +234,21 @@ export const InstallPage: React.FC = () => {
         }
       })
       .catch((err: unknown) => {
-        log.error('Failed to apply registry import:', err)
+        log.error(`Failed to apply ${source} import:`, err)
         toast({
-          title: 'FATAL: registry_import_failed',
-          description: t(
-            'install.page.failedToApplyTheRegistryProtocol',
-            'Failed to apply the registry protocol.'
-          ),
+          title:
+            source === 'clone'
+              ? t('protocol.clone.failed', 'Could not clone protocol')
+              : 'FATAL: registry_import_failed',
+          description:
+            source === 'clone'
+              ? err instanceof Error
+                ? err.message
+                : String(err)
+              : t(
+                  'install.page.failedToApplyTheRegistryProtocol',
+                  'Failed to apply the registry protocol.'
+                ),
           variant: 'destructive'
         })
       })
