@@ -20,6 +20,7 @@ type DragEvent = React.DragEvent
 
 export interface JsonDropHandlers {
   isJsonDragging: boolean
+  browseProtocol: () => Promise<boolean>
   handleJsonDrop: (e: DragEvent) => Promise<void>
   handleJsonDragOver: (e: DragEvent) => void
   handleJsonDragLeave: (e: DragEvent) => void
@@ -146,8 +147,8 @@ async function importFromBatFile(
 
 // ── JSON Modpack Import ─────────────────────────────────
 
-async function importFromJsonFile(
-  droppedFile: File,
+async function importFromJsonContent(
+  content: string,
   form: UseFormReturn<z.infer<typeof formSchema>>,
   versions: IDoomVersion[],
   settings: IAppSettings,
@@ -155,9 +156,27 @@ async function importFromJsonFile(
   toast: ToastLike,
   draftId?: string
 ): Promise<void> {
-  const importData = parseProtocolDocument(await droppedFile.text())
+  const importData = parseProtocolDocument(content)
 
   await applyModpackImport(importData, { form, versions, settings, setFiles, toast, draftId })
+}
+
+function showImportError(error: unknown, isJson: boolean, toast: ToastLike): void {
+  const { t } = getTranslate('desktop')
+  log.error(`Failed to import ${isJson ? 'protocol' : '.bat'}:`, error)
+  toast({
+    title: isJson ? 'FATAL: import_failed' : 'FATAL: bat_parse_failed',
+    description:
+      error instanceof Error && !(error instanceof SyntaxError)
+        ? error.message
+        : isJson
+          ? t(
+              'install.drop.invalidJsonFormatPleaseCheckForErrors',
+              'Invalid JSON format — please check for errors.'
+            )
+          : t('install.drop.failedToParseBatFile', 'Failed to parse .bat file.'),
+    variant: 'destructive'
+  })
 }
 
 // ── Hook ────────────────────────────────────────────────
@@ -178,6 +197,37 @@ export function useJsonDrop({
   draftId
 }: UseJsonDropOptions): JsonDropHandlers {
   const [isJsonDragging, setIsJsonDragging] = useState(false)
+
+  const browseProtocol = useCallback(async (): Promise<boolean> => {
+    const { t } = getTranslate('desktop')
+    try {
+      const result = await api.showOpenDialog({
+        title: t('install.import.selectProtocol', 'Select Protocol File'),
+        properties: ['openFile'],
+        filters: [
+          {
+            name: t('install.import.protocolFiles', 'Protocol Files'),
+            extensions: ['uac-protocol', 'json']
+          }
+        ]
+      })
+      if (result.canceled || !result.filePaths.length) return false
+
+      await importFromJsonContent(
+        await api.readFile(result.filePaths[0]),
+        form,
+        versions,
+        settings,
+        setFiles,
+        toast,
+        draftId
+      )
+      return true
+    } catch (error: unknown) {
+      showImportError(error, true, toast)
+      return false
+    }
+  }, [form, versions, settings, setFiles, toast, draftId])
 
   const handleJsonDrop = useCallback(
     async (e: DragEvent): Promise<void> => {
@@ -211,23 +261,17 @@ export function useJsonDrop({
           return
         }
 
-        await importFromJsonFile(droppedFile, form, versions, settings, setFiles, toast, draftId)
+        await importFromJsonContent(
+          await droppedFile.text(),
+          form,
+          versions,
+          settings,
+          setFiles,
+          toast,
+          draftId
+        )
       } catch (error: unknown) {
-        const isJson = isProtocolFileName(fileName)
-        log.error(`Failed to parse ${isJson ? 'JSON' : '.bat'}:`, error)
-        toast({
-          title: isJson ? 'FATAL: import_failed' : 'FATAL: bat_parse_failed',
-          description:
-            error instanceof Error && !(error instanceof SyntaxError)
-              ? error.message
-              : isJson
-                ? t(
-                    'install.drop.invalidJsonFormatPleaseCheckForErrors',
-                    'Invalid JSON format — please check for errors.'
-                  )
-                : t('install.drop.failedToParseBatFile', 'Failed to parse .bat file.'),
-          variant: 'destructive'
-        })
+        showImportError(error, isProtocolFileName(fileName), toast)
       }
     },
     [form, versions, settings, toast, setFiles, draftId]
@@ -253,6 +297,7 @@ export function useJsonDrop({
 
   return {
     isJsonDragging,
+    browseProtocol,
     handleJsonDrop,
     handleJsonDragOver,
     handleJsonDragLeave

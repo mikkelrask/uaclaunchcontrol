@@ -49,7 +49,7 @@ import {
   DialogFooter
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Download, ExternalLink } from 'lucide-react'
+import { Download, ExternalLink, FileUp } from 'lucide-react'
 import { createLogger } from '@shared/logger'
 
 const log = createLogger('InstallPage')
@@ -65,6 +65,7 @@ export const InstallPage: React.FC = () => {
   const [files, setFiles] = useState<IModFile[]>([])
   const [catalogFiles, setCatalogFiles] = useState<IModFile[]>([])
   const [activeTab, setActiveTab] = useState('install')
+  const [isImportingProtocol, setIsImportingProtocol] = useState(false)
   const [missingDownloadPrompt, setMissingDownloadPrompt] =
     useState<MissingDownloadClassification | null>(null)
   const [downloadsStarted, setDownloadsStarted] = useState(false)
@@ -579,7 +580,36 @@ export const InstallPage: React.FC = () => {
             onDragLeave={jsonDrop.handleJsonDragLeave}
           >
             <CardHeader>
-              <CardTitle>{t('install.page.newLaunchProtocol', 'New Launch Protocol')}</CardTitle>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="space-y-2">
+                  <CardTitle>
+                    {t('install.page.newLaunchProtocol', 'New Launch Protocol')}
+                  </CardTitle>
+                  <p className="text-sm text-app-muted">
+                    {t(
+                      'install.page.importHint',
+                      'Start from scratch, import a protocol file, or drag one here.'
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="self-start shrink-0 bg-app-primary border-app"
+                  disabled={isImportingProtocol}
+                  onClick={async () => {
+                    setIsImportingProtocol(true)
+                    try {
+                      if (await jsonDrop.browseProtocol()) setActiveTab('install')
+                    } finally {
+                      setIsImportingProtocol(false)
+                    }
+                  }}
+                >
+                  <FileUp className="mr-2 h-4 w-4" aria-hidden="true" />
+                  {t('install.page.importProtocol', 'Import Protocol…')}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               <Tabs value={activeTab} onValueChange={setActiveTab}>
