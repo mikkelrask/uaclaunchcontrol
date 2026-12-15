@@ -871,5 +871,9 @@
   "protocol.share.exportFailed": "Could not export protocol",
   "protocol.share.dropFile": "Drop a .uac-protocol, legacy .json, or .bat file.",
   "protocol.share.portFallback": "Requested {requested} is not available among your enabled source ports. Selected {selected}; review the source port under Advanced.",
-  "protocol.share.noEnabledPorts": "No enabled source port is available. Add or enable one in Settings before creating this protocol."
+  "protocol.share.noEnabledPorts": "No enabled source port is available. Add or enable one in Settings before creating this protocol.",
+  "protocol.clone.ready": "\"{title}\" is ready to edit. Create it to keep a separate protocol with its own saves.",
+  "protocol.clone.failed": "Could not clone protocol",
+  "protocol.clone.action": "Clone protocol…",
+  "protocol.clone.cloning": "Cloning…"
 }
