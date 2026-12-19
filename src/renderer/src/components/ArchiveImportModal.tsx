@@ -446,11 +446,7 @@ export function ArchiveImportModal({
   }
 
   const supportedCount = fileMeta.filter((m) => m.enabled).length
-  const canTrashArchive =
-    supportedCount > 0 &&
-    supportedCount === fileMeta.length &&
-    !scanResult?.skipped.length &&
-    !scanResult?.batFiles
+  const canTrashArchive = supportedCount > 0 && supportedCount === fileMeta.length
   const skippedCount = scanResult?.skipped?.length ?? 0
   const batName = scanResult?.batFiles?.fileName
   const archiveBaseName = (archiveFilePath || '').split(/[\\/]/).pop() || ''
@@ -772,6 +768,7 @@ export function ArchiveImportModal({
             onChange={cleanup.setTrashOriginal}
             disabled={importing || !cleanup.ready}
             partial={!importAsArchive && !canTrashArchive}
+            archive={!importAsArchive}
           />
         </div>
 

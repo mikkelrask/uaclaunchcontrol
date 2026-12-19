@@ -231,7 +231,7 @@ export function SettingsGeneralTab({
             <p id={`${id}-trash-originals-help`}>
               {t(
                 'settings.imports.cleanupDescription',
-                'Preselect source cleanup in import dialogs. You can change it for each import. Linked library originals and incomplete archives are always kept.'
+                'Preselect source cleanup in import dialogs. You can change it for each import. Linked library originals and archives with unselected mod files are always kept.'
               )}
             </p>
           </div>

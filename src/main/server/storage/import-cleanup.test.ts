@@ -156,12 +156,27 @@ describe('archive source cleanup', () => {
     expect(trashItem).toHaveBeenCalledWith(filePath)
     expect(await fs.pathExists(path.join(directory, 'system-bin/source.zip'))).toBe(true)
   })
+  it.each(['readme.txt', 'artwork.png', 'launch.bat', 'launch.cmd'])(
+    'bins an archive with %s once all supported files are imported',
+    async (extra) => {
+      const { filePath, scan, files } = await scanArchive({
+        'one.wad': 'one',
+        'two.pk3': 'two',
+        [extra]: 'gzdoom.exe -file one.wad two.pk3'
+      })
+      const result = await storage.importArchiveFilesWithCleanup(scan.tempDir, files, true)
+      expect(result.files).toHaveLength(2)
+      expect(result.sourceCleanup?.outcome).toBe('trashed')
+      expect(trashItem).toHaveBeenCalledWith(filePath)
+      const binned = new AdmZip(path.join(directory, 'system-bin/source.zip'))
+      expect(binned.getEntry(extra)).not.toBeNull()
+    }
+  )
   it.each([false, true])(
-    'keeps incomplete archives (unsupported files: %s)',
+    'keeps archives when a supported file is left unselected (unsupported files: %s)',
     async (unsupported) => {
-      const entries: Record<string, string> = unsupported
-        ? { 'one.wad': 'one', 'readme.txt': 'keep these instructions' }
-        : { 'one.wad': 'one', 'two.pk3': 'two' }
+      const entries: Record<string, string> = { 'one.wad': 'one', 'two.pk3': 'two' }
+      if (unsupported) entries['readme.txt'] = 'keep these instructions'
       const { filePath, scan, files } = await scanArchive(entries)
       const result = await storage.importArchiveFilesWithCleanup(
         scan.tempDir,
@@ -173,6 +188,14 @@ describe('archive source cleanup', () => {
       expect(trashItem).not.toHaveBeenCalled()
     }
   )
+  it('keeps archives with no supported mod files', async () => {
+    const { filePath, scan, files } = await scanArchive({ 'readme.txt': 'instructions' })
+    const result = await storage.importArchiveFilesWithCleanup(scan.tempDir, files, true)
+    expect(result.files).toEqual([])
+    expect(result.sourceCleanup?.reason).toBe('partial-import')
+    expect(await fs.pathExists(filePath)).toBe(true)
+    expect(trashItem).not.toHaveBeenCalled()
+  })
   it('keeps an archive changed after scanning', async () => {
     const { filePath, scan, files } = await scanArchive({ 'one.wad': 'one' })
     await fs.appendFile(filePath, 'new contents')

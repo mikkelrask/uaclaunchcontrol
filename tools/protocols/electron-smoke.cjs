@@ -649,11 +649,28 @@ app.whenReady().then(async () => {
 
       archiveHasSkipped = true
       await browse('/fixture/cleanup-readme.zip')
-      await waitFor(`!!document.querySelector('${archive} ${cleanup}')`)
-      assert.equal(await evaluate(`document.querySelector('${archive} ${cleanup}').disabled`), true)
-      await click(`${archive} button`, 'Cancel')
+      await waitFor(
+        `!!document.querySelector('${archive} ${cleanup}') && !document.querySelector('${archive} ${cleanup}').disabled`
+      )
+      assert.equal(
+        await evaluate(`document.querySelector('${archive} ${cleanup}').disabled`),
+        false
+      )
+      assert.equal(
+        await evaluate(
+          `document.querySelector('${archive} ${cleanup}').getAttribute('data-state')`
+        ),
+        'checked'
+      )
+      await click(`${archive} button`, 'Import 2 files')
       await waitFor(`!document.querySelector('${archive}')`)
+      assert.equal(
+        writes.filter((write) => write.path === '/api/mod-files/archive-import').at(-1).data
+          .trashOriginal,
+        true
+      )
       archiveHasSkipped = false
+      await dismissToasts()
 
       await browse('/fixture/cleanup-complete.zip')
       await waitFor(
