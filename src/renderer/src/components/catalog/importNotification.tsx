@@ -34,7 +34,7 @@ export function withProtocolOffer(
     else if (cleanup.reason === 'partial-import')
       detail = t(
         'catalog.cleanup.partialKept',
-        'Original archive kept because some contents were not imported.'
+        'Original archive kept because some supported mod files were not imported.'
       )
     else
       detail = t(

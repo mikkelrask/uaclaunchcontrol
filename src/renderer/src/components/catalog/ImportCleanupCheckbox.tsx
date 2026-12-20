@@ -9,24 +9,31 @@ export function ImportCleanupCheckbox({
   checked,
   onChange,
   disabled,
-  partial = false
+  partial = false,
+  archive = false
 }: {
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean
   partial?: boolean
+  archive?: boolean
 }): React.ReactElement {
   const { t } = useTranslate('desktop')
   const id = useId()
   const help = partial
     ? t(
         'catalog.cleanup.partialHelp',
-        'The archive is kept when any contents are skipped or left unselected.'
+        'The archive is kept when supported mod files are left unselected.'
       )
-    : t(
-        'catalog.cleanup.help',
-        'Only copied originals are moved. Linked library originals and UAC-managed files are always kept.'
-      )
+    : archive
+      ? t(
+          'catalog.cleanup.archiveHelp',
+          'All supported mod files must be imported. Skipped files stay inside the archive in the system bin. Linked library originals and UAC-managed files are always kept.'
+        )
+      : t(
+          'catalog.cleanup.help',
+          'Only copied originals are moved. Linked library originals and UAC-managed files are always kept.'
+        )
   return (
     <div className="flex items-center gap-2">
       <Checkbox

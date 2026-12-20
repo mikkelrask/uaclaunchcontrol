@@ -21,7 +21,6 @@ const scannedSources = new Map<
     path: string
     stamp?: SourceStamp
     supportedPaths: string[]
-    complete: boolean
   }
 >()
 
@@ -485,8 +484,7 @@ export async function scanArchiveFile(archiveFilePath: string): Promise<IArchive
   scannedSources.set(path.resolve(scan.tempDir), {
     path: source,
     stamp,
-    supportedPaths: scan.supported.map((file) => path.resolve(file.tempPath)),
-    complete: scan.supported.length > 0 && scan.skipped.length === 0 && !scan.batFiles
+    supportedPaths: scan.supported.map((file) => path.resolve(file.tempPath))
   })
   return scan
 }
@@ -518,7 +516,8 @@ export function importArchiveFilesWithCleanup(
     scannedSources.delete(path.resolve(tempDir))
     const selected = new Set(filesToImport.map((file) => path.resolve(file.tempPath)))
     const complete =
-      scan?.complete &&
+      scan &&
+      scan.supportedPaths.length > 0 &&
       selected.size === scan.supportedPaths.length &&
       scan.supportedPaths.every((file) => selected.has(file))
     const files = await importArchiveFilesLocked(tempDir, filesToImport)
