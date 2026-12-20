@@ -1,4 +1,5 @@
 {
+  "install.archive.noStandaloneFiles": "No standalone mod files to unpack.",
   "install.archive.filesReady": "{count, plural, one {# file ready in catalog.} other {# files ready in catalog.}}",
   "install.archive.alreadyInCatalog": "{count, plural, one {# file already in catalog. Nothing added.} other {# files already in catalog. Nothing added.}}",
   "install.archive.existingFiles": "{count, plural, one {# file already in catalog.} other {# files already in catalog.}}",

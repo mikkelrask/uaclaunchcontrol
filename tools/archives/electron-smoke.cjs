@@ -279,6 +279,28 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate(`document.querySelector('#archive-as-name').value`), 'script-only')
     await importFile('/api/mod-files/catalog')
 
+    for (const extension of ['zip', '7z']) {
+      await open(
+        `source-package.${extension}`,
+        [],
+        [
+          'Project-Malice-main/ACS/GetActorZDist.lmp',
+          'Project-Malice-main/Actors/Monsters/Demon.txt',
+          'Project-Malice-main/ZSCRIPT'
+        ]
+      )
+      await expectMode('archive')
+      assert(await evaluate(`document.querySelector('${radio('extract')}').disabled`))
+      assert(
+        (await evaluate(`document.querySelector('${dialog}').textContent`)).includes(
+          'No standalone mod files to unpack.'
+        )
+      )
+      await capture(`keep-only-${extension}`)
+      const imported = await importFile('/api/mod-files/catalog')
+      assert.equal(imported.filePath, fixture.path)
+    }
+
     await open('mixed.zip', ['mod.wad'], ['unknown.bin'])
     assert.equal(
       await evaluate(`document.querySelector('${dialog} input[type="radio"]:checked')?.value`),
@@ -290,6 +312,12 @@ app.whenReady().then(async () => {
     await key('Right')
     await expectMode('archive')
     await key('Left')
+    await expectMode('extract')
+    // Deselecting files is a user choice, not an archive with nothing to unpack.
+    await click(`${dialog} [data-drag-index] input[type="checkbox"]`)
+    assert(await evaluate(`document.querySelector('${radio('extract')}').checked`))
+    assert(await evaluate(`document.querySelector('${confirm}').disabled`))
+    await click(`${dialog} [data-drag-index] input[type="checkbox"]`)
     await expectMode('extract')
     await importFile('/api/mod-files/archive-import')
 
