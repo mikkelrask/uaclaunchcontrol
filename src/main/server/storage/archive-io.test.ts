@@ -3,6 +3,7 @@ import fs from 'fs-extra'
 import os from 'os'
 import path from 'path'
 import { extractZipSafe, extract7zSafe, scanArchiveFile, sevenZipAndScan } from './archive-io'
+import { detectArchiveImport } from '../../../shared/archive-detection'
 
 interface ZipEntry {
   name: string
@@ -80,6 +81,29 @@ async function extractToTemp(zip: Buffer): Promise<{ dir: string; cleanup: () =>
   await fs.writeFile(zipPath, zip)
   return { dir, cleanup: () => fs.remove(dir) }
 }
+
+describe('archive import detection after scanning real ZIPs', () => {
+  it.each([
+    { names: ['mod.pk3', 'readme.txt'], mode: 'extract' },
+    { names: ['ZSCRIPT', 'textures/wall.png', 'maps/MAP01.wad'], mode: 'archive' },
+    { names: ['ZSCRIPT'], mode: 'archive' },
+    { names: ['Download/maps/MAP01.wad'], mode: null },
+    { names: ['mod.wad', 'play.bat'], mode: null }
+  ])('detects $mode from $names', async ({ names, mode }) => {
+    const zip = buildZip(names.map((name) => ({ name, data: Buffer.from('fixture') })))
+    const { dir, cleanup } = await extractToTemp(zip)
+    let tempDir: string | undefined
+    try {
+      const archive = path.join(dir, 'archive.zip')
+      const scan = await scanArchiveFile(archive)
+      tempDir = scan.tempDir
+      expect(detectArchiveImport(archive, scan).mode).toBe(mode)
+    } finally {
+      if (tempDir) await fs.remove(tempDir)
+      await cleanup()
+    }
+  })
+})
 
 describe('extractZipSafe', () => {
   it('extracts nested files and directory entries', async () => {
