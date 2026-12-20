@@ -87,6 +87,15 @@ describe('archive import detection after scanning real ZIPs', () => {
     { names: ['mod.pk3', 'readme.txt'], mode: 'extract' },
     { names: ['ZSCRIPT', 'textures/wall.png', 'maps/MAP01.wad'], mode: 'archive' },
     { names: ['ZSCRIPT'], mode: 'archive' },
+    {
+      names: [
+        'Project-Malice-main/ZSCRIPT.txt',
+        'Project-Malice-main/ACS/GetActorZDist.lmp',
+        'Project-Malice-main/Actors/Monsters/Demon.txt'
+      ],
+      mode: 'archive'
+    },
+    { names: ['Download/maps/MAP01.wad', 'Download/ZSCRIPT.txt'], mode: 'archive' },
     { names: ['Download/maps/MAP01.wad'], mode: null },
     { names: ['mod.wad', 'play.bat'], mode: null }
   ])('detects $mode from $names', async ({ names, mode }) => {

@@ -20,7 +20,10 @@ const ENGINE_DEFINITIONS = new Set([
   'decorate',
   'mapinfo',
   'zmapinfo',
+  'umapinfo',
   'gameinfo',
+  'iwadinfo',
+  'complvl',
   'gldefs',
   'sndinfo',
   'sndseq',
@@ -36,9 +39,49 @@ const ENGINE_DEFINITIONS = new Set([
   'fontdefs'
 ])
 
+// Match the enclosing-folder rules in GZDoom/UZDoom's FindCommonFolder and
+// GetReserved. Resource namespaces are never themselves enclosing folders.
+const RESOURCE_FOLDERS = new Set([
+  'flats',
+  'textures',
+  'hires',
+  'sprites',
+  'voxels',
+  'colormaps',
+  'acs',
+  'maps',
+  'voices',
+  'patches',
+  'graphics',
+  'sounds',
+  'music',
+  'materials',
+  'models',
+  'fonts',
+  'brightmaps',
+  'filter'
+])
+const WRAPPER_DEFINITIONS = new Set([
+  'mapinfo',
+  'zmapinfo',
+  'umapinfo',
+  'gameinfo',
+  'sndinfo',
+  'sndseq',
+  'sbarinfo',
+  'menudef',
+  'gldefs',
+  'animdefs',
+  'decorate',
+  'zscript',
+  'iwadinfo',
+  'complvl',
+  'terrain'
+])
+
 // Match populated engine namespaces, not arbitrary folders or loose screenshots.
 const RESOURCE_PATH =
-  /^(?:(?:sprites|textures|flats|patches|graphics|hires)\/.*\.(?:png|jpg|jpeg|tga|pcx|lmp)|(?:sounds|music)\/.*\.(?:wav|ogg|flac|mp3|mid|midi|mus|mod|xm|it|s3m|voc)|maps\/.*\.wad|acs\/.*\.(?:o|obj)|voxels\/.*\.(?:kvx|vox))$/
+  /^(?:(?:sprites|textures|flats|patches|graphics|hires)\/.*\.(?:png|jpg|jpeg|tga|pcx|lmp)|(?:sounds|music)\/.*\.(?:wav|ogg|flac|mp3|mid|midi|mus|mod|xm|it|s3m|voc)|maps\/.*\.wad|acs\/.*\.(?:o|obj|lmp)|voxels\/.*\.(?:kvx|vox))$/
 
 function normalize(relativePath: string): string {
   return relativePath
@@ -69,6 +112,35 @@ function isDocumentation(file: string): boolean {
   )
 }
 
+function resourceWrapperPrefix(files: string[]): string {
+  // The engine filters Mac resource forks before checking the shared folder.
+  // Other root files, including documentation, can prevent it from being stripped.
+  const visible = files.filter((file) => !/(^|\/)__macosx\//.test(file)).sort()
+  const first = visible[0]
+  if (!first || visible.some((file) => file.startsWith('filter/'))) return ''
+  const slash = first.indexOf('/')
+  if (slash < 0 || RESOURCE_FOLDERS.has(first.slice(0, slash))) return ''
+
+  const outer = first.slice(0, slash + 1)
+  let prefix = first.slice(0, first.lastIndexOf('/') + 1)
+  for (const file of visible) {
+    if (!file.startsWith(prefix)) {
+      prefix = outer
+      if (!file.startsWith(prefix)) return ''
+    }
+  }
+
+  const hasDefinition = visible.some((file) => {
+    const relative = file.slice(prefix.length)
+    return (
+      relative.startsWith('maps/') ||
+      (!relative.includes('/') &&
+        WRAPPER_DEFINITIONS.has(relative.replace(/\.(?:txt|zs|zsc)$/, '')))
+    )
+  })
+  return hasDefinition ? prefix : ''
+}
+
 /** Local hints only. Unknown or conflicting layouts require an explicit choice. */
 export function detectArchiveImport(
   archivePath: string,
@@ -76,13 +148,10 @@ export function detectArchiveImport(
 ): ArchiveImportDetection {
   const isRar = getArchiveExtension(archivePath) === 'rar'
 
-  const supported = scan.supported
-    .map((file) => normalize(file.relativePath))
-    .filter((file) => !isJunk(file))
-  const skipped = scan.skipped
-    .map((file) => normalize(file.relativePath))
-    .filter((file) => !isJunk(file))
-  const files = [...supported, ...skipped]
+  const supportedPaths = scan.supported.map((file) => normalize(file.relativePath))
+  const skippedPaths = scan.skipped.map((file) => normalize(file.relativePath))
+  const allPaths = [...supportedPaths, ...skippedPaths]
+  const files = allPaths.filter((file) => !isJunk(file))
   if (files.length === 0) return { mode: null, reason: 'empty' }
 
   // A bundled engine or launcher may need an installation step we cannot infer.
@@ -93,7 +162,17 @@ export function detectArchiveImport(
     return { mode: null, reason: 'mixed' }
   }
 
-  if (files.some(isResource)) {
+  // Inspect the effective mod root without changing any paths or archive bytes.
+  const prefix = resourceWrapperPrefix(allPaths)
+  const supported = supportedPaths
+    .filter((file) => !isJunk(file))
+    .map((file) => file.slice(prefix.length))
+  const skipped = skippedPaths
+    .filter((file) => !isJunk(file))
+    .map((file) => file.slice(prefix.length))
+  const resources = [...supported, ...skipped]
+
+  if (resources.some(isResource)) {
     // Keep packaged resources together, but don't guess for bundles that also
     // contain other packages or standalone mods in unrelated folders.
     if (
@@ -106,8 +185,8 @@ export function detectArchiveImport(
     return isRar ? { mode: null, reason: 'rarResources' } : { mode: 'archive', reason: 'resources' }
   }
 
-  // A resource tree inside a wrapper folder is not the same as a loadable root.
-  // Never flatten it into separate WADs, nor assume the engine strips the wrapper.
+  // Enclosing folders outside the recognised engine rules remain uncertain.
+  // Never flatten their resource trees into individual WADs.
   if (
     files.some((file) => {
       const parts = file.split('/')
