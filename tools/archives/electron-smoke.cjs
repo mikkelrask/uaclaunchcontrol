@@ -301,8 +301,21 @@ app.whenReady().then(async () => {
     await cancel()
 
     await open('download.rar', ['mod.wad'], ['readme.txt'])
-    await expectMode('extract')
-    assert.equal(await evaluate(`document.querySelector('${radio('archive')}')`), null)
+    await waitFor(`!document.querySelector('${confirm}').disabled`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${dialog} input[type="radio"]').length`),
+      0
+    )
+    assert.equal(await evaluate(`document.querySelector('${dialog} fieldset')`), null)
+    await capture('rar-files')
+    await importFile('/api/mod-files/archive-import')
+
+    await open('mixed.rar', ['mod.pk3'], ['unknown.bin'])
+    await waitFor(`!document.querySelector('${confirm}').disabled`)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${dialog} input[type="radio"]').length`),
+      0
+    )
     await importFile('/api/mod-files/archive-import')
 
     await open('resources.rar', ['maps/MAP01.wad'], ['ZSCRIPT'])
@@ -312,11 +325,18 @@ app.whenReady().then(async () => {
         'This RAR needs manual setup.'
       )
     )
-    assert.equal(await evaluate(`document.querySelector('${radio('archive')}')`), null)
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${dialog} input[type="radio"]').length`),
+      0
+    )
     await cancel()
 
     await open('resource-pack.7z', ['maps/MAP01.wad'], ['SNDINFO.txt'])
     await expectMode('archive')
+    assert.equal(
+      await evaluate(`document.querySelectorAll('${dialog} input[type="radio"]').length`),
+      2
+    )
     for (const width of [1200, 900, 640]) {
       window.setContentSize(width, 900)
       await waitFor(`innerWidth === ${width}`)

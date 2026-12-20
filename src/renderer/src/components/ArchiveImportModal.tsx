@@ -89,6 +89,9 @@ export function ArchiveImportModal({
   registryMeta
 }: ArchiveImportModalProps): React.ReactElement | null {
   const { t } = useTranslate('desktop')
+  const archiveExt = getArchiveExtension(archiveFilePath || '')
+  // ZIP and 7z can be loaded as mods; RAR always requires extraction.
+  const canImportAsIs = archiveExt === 'zip' || archiveExt === '7z'
 
   const { toast } = useToast()
   const [fileMeta, setFileMeta] = useState<FileMeta[]>([])
@@ -246,9 +249,10 @@ export function ArchiveImportModal({
   // Later metadata lookups must not change the user's import choice.
   useEffect(() => {
     if (open && scanResult) {
-      setImportMode(archiveFilePath ? (detection?.mode ?? null) : 'extract')
+      const extractionOnly = archiveExt === 'rar' && detection?.reason !== 'rarResources'
+      setImportMode(!archiveFilePath || extractionOnly ? 'extract' : (detection?.mode ?? null))
     }
-  }, [open, scanResult, archiveFilePath, detection])
+  }, [open, scanResult, archiveFilePath, archiveExt, detection])
 
   useEffect(() => {
     if (open && scanResult) {
@@ -466,10 +470,6 @@ export function ArchiveImportModal({
   const skippedCount = scanResult?.skipped?.length ?? 0
   const batName = scanResult?.batFiles?.fileName
   const archiveBaseName = (archiveFilePath || '').split(/[\\/]/).pop() || ''
-  const archiveExt = getArchiveExtension(archiveFilePath || '')
-  // Source ports read .zip and .7z archives directly; .rar is not a loadable
-  // mod format, so those downloads can only be unpacked.
-  const canImportAsIs = archiveExt === 'zip' || archiveExt === '7z'
 
   // Guard against render with null scanResult (can happen during close transition)
   if (!scanResult) return null
@@ -507,7 +507,7 @@ export function ArchiveImportModal({
                   : t('install.archive.importArchive2', 'import archive')}
               </DialogTitle>
               <DialogDescription className="text-xs font-semibold font-mono text-app-muted uppercase tracking-widest opacity-80">
-                {!importMode
+                {!importMode && canImportAsIs
                   ? t('install.archive.chooseMethod', 'Choose how to import.')
                   : importAsArchive
                     ? t(
@@ -536,7 +536,7 @@ export function ArchiveImportModal({
 
         {/* ── Body ── */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {archiveFilePath && (
+          {archiveFilePath && canImportAsIs && (
             <fieldset
               className="space-y-2"
               disabled={importing}
@@ -550,7 +550,6 @@ export function ArchiveImportModal({
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {(['extract', 'archive'] as const).map((mode) => {
-                  if (mode === 'archive' && !canImportAsIs) return null
                   const disabled = mode === 'extract' && fileMeta.length === 0
                   return (
                     <label
@@ -594,6 +593,11 @@ export function ArchiveImportModal({
                 </p>
               )}
             </fieldset>
+          )}
+          {archiveExt === 'rar' && detection?.reason === 'rarResources' && (
+            <p className="text-xs text-app-muted" role="status">
+              {detectionText}
+            </p>
           )}
 
           {importAsArchive ? (
