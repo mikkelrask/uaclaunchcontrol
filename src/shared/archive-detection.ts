@@ -1,7 +1,8 @@
 import { getArchiveExtension } from './archive'
 
 export type ArchiveImportMode = 'extract' | 'archive'
-export type ArchiveDetectionReason = 'resources' | 'standalone' | 'mixed' | 'rar' | 'empty'
+export type ArchiveDetectionReason =
+  'resources' | 'standalone' | 'mixed' | 'rar' | 'rarResources' | 'empty'
 
 export interface ArchiveImportDetection {
   mode: ArchiveImportMode | null
@@ -73,7 +74,7 @@ export function detectArchiveImport(
   archivePath: string,
   scan: ArchiveStructure
 ): ArchiveImportDetection {
-  if (getArchiveExtension(archivePath) === 'rar') return { mode: 'extract', reason: 'rar' }
+  const isRar = getArchiveExtension(archivePath) === 'rar'
 
   const supported = scan.supported
     .map((file) => normalize(file.relativePath))
@@ -102,7 +103,7 @@ export function detectArchiveImport(
     ) {
       return { mode: null, reason: 'mixed' }
     }
-    return { mode: 'archive', reason: 'resources' }
+    return isRar ? { mode: null, reason: 'rarResources' } : { mode: 'archive', reason: 'resources' }
   }
 
   // A resource tree inside a wrapper folder is not the same as a loadable root.
@@ -117,7 +118,7 @@ export function detectArchiveImport(
   }
 
   if (supported.length > 0 && skipped.every(isDocumentation)) {
-    return { mode: 'extract', reason: 'standalone' }
+    return { mode: 'extract', reason: isRar ? 'rar' : 'standalone' }
   }
 
   return { mode: null, reason: 'mixed' }

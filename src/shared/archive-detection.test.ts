@@ -66,10 +66,17 @@ describe('local archive import detection', () => {
     })
   })
 
-  it('never recommends loading RAR directly, even with engine resources', () => {
-    expect(detect(['maps/MAP01.wad'], ['ZSCRIPT'], 'mod.RAR')).toEqual({
+  it('recommends unpacking a RAR distribution', () => {
+    expect(detect(['mod.pk3'], ['readme.txt'], 'mod.RAR')).toEqual({
       mode: 'extract',
       reason: 'rar'
+    })
+  })
+
+  it('does not recommend importing incomplete files from a RAR resource package', () => {
+    expect(detect(['maps/MAP01.wad'], ['ZSCRIPT'], 'mod.rar')).toEqual({
+      mode: null,
+      reason: 'rarResources'
     })
   })
 
