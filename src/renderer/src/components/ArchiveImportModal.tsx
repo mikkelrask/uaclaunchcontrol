@@ -33,6 +33,7 @@ import { CATEGORIES } from '@shared/categories'
 import type { ModDownloadRegistryMeta } from '@shared/modDownload'
 import type { IModFile } from '@shared/schema'
 import { withProtocolOffer } from '@/components/catalog/importNotification'
+import { archiveImportNotification } from '@/lib/install/archiveImportNotification'
 import { ImportCleanupCheckbox } from '@/components/catalog/ImportCleanupCheckbox'
 import { useImportCleanup } from '@/hooks/useImportCleanup'
 import type { SourceCleanupResult } from '@shared/schema'
@@ -439,14 +440,7 @@ export function ArchiveImportModal({
 
         toast(
           withProtocolOffer(
-            {
-              title: 'SYSTEM: archive_extracted',
-              description: t(
-                'install.archive.importComplete',
-                '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
-                { count: filesToImport.length }
-              )
-            },
+            archiveImportNotification(importResult),
             completedFiles,
             offerProtocol,
             sourceCleanup

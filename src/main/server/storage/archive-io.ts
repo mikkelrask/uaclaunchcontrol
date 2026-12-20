@@ -520,27 +520,33 @@ export function importArchiveFilesWithCleanup(
       scan.supportedPaths.length > 0 &&
       selected.size === scan.supportedPaths.length &&
       scan.supportedPaths.every((file) => selected.has(file))
-    const files = await importArchiveFilesLocked(tempDir, filesToImport)
-    if (!trashOriginal) return { files }
-    if (!scan?.stamp) return { files, sourceCleanup: { outcome: 'kept', reason: 'unverified' } }
-    if (!complete) return { files, sourceCleanup: { outcome: 'kept', reason: 'partial-import' } }
+    const result = await importArchiveFilesLocked(tempDir, filesToImport)
+    if (!trashOriginal) return result
+    if (!scan?.stamp) return { ...result, sourceCleanup: { outcome: 'kept', reason: 'unverified' } }
+    if (!complete)
+      return { ...result, sourceCleanup: { outcome: 'kept', reason: 'partial-import' } }
     const sourceCleanup = await trashImportSource(
       scan.path,
-      files,
+      result.files,
       await getModFileCatalog({ resolveLinked: false }),
       scan.stamp
     )
-    return { files, sourceCleanup }
+    return { ...result, sourceCleanup }
   })
 }
 
 async function importArchiveFilesLocked(
   tempDir: string,
   filesToImport: IArchiveImportFile[]
-): Promise<IModFile[]> {
+): Promise<ArchiveImportResult> {
   try {
     const importedModFiles: IModFile[] = []
     const catalog = await getModFileCatalog()
+    const restoredHashes = new Set<string>()
+    const countedHashes = new Set<string>()
+    let addedCount = 0
+    let existingCount = 0
+    let restoredCount = 0
 
     const copiedByHash = new Map<string, ManagedModCopy>()
     const movedFilesMap = new Map<
@@ -581,6 +587,7 @@ async function importArchiveFilesLocked(
           hashValue
         }
         if (restore && existing) {
+          restoredHashes.add(hashValue)
           existing.filePath = location.relativePath
           existing.fileName = location.fileName
           delete existing.storage
@@ -597,6 +604,11 @@ async function importArchiveFilesLocked(
       const existingIndex = catalog.findIndex((entry) => entry.hashValue === moved.hashValue)
       if (existingIndex >= 0) {
         importedModFiles.push(catalog[existingIndex])
+        if (!countedHashes.has(moved.hashValue)) {
+          if (restoredHashes.has(moved.hashValue)) restoredCount++
+          else existingCount++
+          countedHashes.add(moved.hashValue)
+        }
         continue
       }
 
@@ -634,6 +646,8 @@ async function importArchiveFilesLocked(
       }
 
       catalog.push(catalogEntry)
+      addedCount++
+      countedHashes.add(moved.hashValue)
 
       importedModFiles.push(catalogEntry)
     }
@@ -642,7 +656,7 @@ async function importArchiveFilesLocked(
 
     await fs.remove(tempDir)
 
-    return importedModFiles
+    return { files: importedModFiles, addedCount, existingCount, restoredCount }
   } catch (error: unknown) {
     try {
       await fs.remove(tempDir)

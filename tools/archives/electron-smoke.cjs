@@ -15,9 +15,11 @@ const confirm = '[data-testid="archive-import-confirm"]'
 const radio = (mode) => `${dialog} input[type="radio"][value="${mode}"]`
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let window, fixture
+let downloadId = 0
 const writes = []
 const externalRequests = []
 const errors = []
+const importedByArchive = new Map()
 const settings = {
   language: 'en',
   theme: 'dark',
@@ -80,7 +82,7 @@ async function capture(name) {
   const screenshot = await window.webContents.capturePage()
   fs.writeFileSync(path.join(directory, `${name}.png`), screenshot.toPNG())
 }
-async function open(name, supported, skipped) {
+async function open(name, supported, skipped, download = false) {
   fixture = {
     path: `/fixture/${name}`,
     scan: {
@@ -101,7 +103,15 @@ async function open(name, supported, skipped) {
       }))
     }
   }
-  await click('[data-testid="mod-file-catalog"] > div[class*="border-dashed"]')
+  if (download) {
+    window.webContents.send('mod-download-status', {
+      state: 'completed',
+      id: `archive-${++downloadId}`,
+      filePath: fixture.path
+    })
+  } else {
+    await click('[data-testid="mod-file-catalog"] > div[class*="border-dashed"]')
+  }
   await waitFor(`!!document.querySelector('${dialog}')`)
   await waitFor(
     `document.querySelector('${dialog} h2').textContent.includes('${path.extname(name).slice(1)}')`
@@ -162,7 +172,8 @@ app.whenReady().then(async () => {
       ) {
         const body = await request.json()
         writes.push({ path: url.pathname, body })
-        const file = {
+        const existing = importedByArchive.has(fixture.path)
+        const file = importedByArchive.get(fixture.path) || {
           id: writes.length,
           name: body.name || 'Fixture mod',
           fileName: path.basename(fixture.path),
@@ -170,9 +181,15 @@ app.whenReady().then(async () => {
           fileType: 'ZIP',
           hashValue: 'a'.repeat(32)
         }
+        importedByArchive.set(fixture.path, file)
         result = url.pathname.endsWith('archive-import')
-          ? { files: [file] }
-          : { file, existing: false }
+          ? {
+              files: [file],
+              addedCount: existing ? 0 : 1,
+              existingCount: existing ? 1 : 0,
+              restoredCount: 0
+            }
+          : { file, existing }
       }
       return new Response(JSON.stringify(result), {
         headers: {
@@ -205,12 +222,21 @@ app.whenReady().then(async () => {
     await click('[role="tab"]', 'Mod Files')
     await waitFor(`!!document.querySelector('[data-testid="mod-file-catalog"]')`)
 
-    await open('standalone.zip', ['mod.pk3'], ['readme.txt'])
+    await open('standalone.zip', ['mod.pk3'], ['readme.txt'], true)
     await expectMode('extract')
     await capture('unpack-recommended')
     const extracted = await importFile('/api/mod-files/archive-import')
     assert.equal(extracted.tempDir, fixture.scan.tempDir)
     assert.equal(extracted.filesToImport[0].tempPath, fixture.scan.supported[0].tempPath)
+
+    await open('standalone.zip', ['mod.pk3'], ['readme.txt'], true)
+    await expectMode('extract')
+    await importFile('/api/mod-files/archive-import')
+    const duplicateNotice = await evaluate(
+      `JSON.parse(localStorage.getItem('uac:notifications'))[0]`
+    )
+    assert.equal(duplicateNotice.title, 'SYSTEM: already_in_catalog')
+    assert.equal(duplicateNotice.description, '1 file already in catalog. Nothing added.')
 
     await open('resources.zip', ['maps/MAP01.wad'], ['ZSCRIPT', 'textures/wall.png'])
     await expectMode('archive')
@@ -232,6 +258,14 @@ app.whenReady().then(async () => {
     const kept = await importFile('/api/mod-files/catalog')
     assert.equal(kept.filePath, fixture.path)
     assert.equal(kept.name, 'resources')
+
+    await open('resources.zip', ['maps/MAP01.wad'], ['ZSCRIPT', 'textures/wall.png'], true)
+    await expectMode('archive')
+    await importFile('/api/mod-files/catalog')
+    assert.equal(
+      (await evaluate(`JSON.parse(localStorage.getItem('uac:notifications'))[0]`)).title,
+      'SYSTEM: already_in_catalog'
+    )
 
     await open('script-only.zip', [], ['ZSCRIPT'])
     await expectMode('archive')
@@ -297,7 +331,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(externalRequests, [])
     assert.deepEqual(errors, [])
     console.log(
-      'PASS archive choices: unpack/keep recommendations, both import APIs, resource-only packages, manual override and warning, uncertain layouts, keyboard selection, RAR, 7z, reopening and compact layout. No live APIs used.'
+      'PASS archive choices: unpack/keep detection, duplicate downloads and notifications, both import APIs, resource-only packages, manual override and warning, uncertain layouts, keyboard selection, RAR, 7z, reopening and compact layout. No live APIs used.'
     )
     clearTimeout(deadline)
     app.exit(0)

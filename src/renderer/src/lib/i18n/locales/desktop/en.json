@@ -1,4 +1,9 @@
 {
+  "install.archive.filesReady": "{count, plural, one {# file ready in catalog.} other {# files ready in catalog.}}",
+  "install.archive.alreadyInCatalog": "{count, plural, one {# file already in catalog. Nothing added.} other {# files already in catalog. Nothing added.}}",
+  "install.archive.existingFiles": "{count, plural, one {# file already in catalog.} other {# files already in catalog.}}",
+  "install.archive.restoredFiles": "{count, plural, one {# file restored.} other {# files restored.}}",
+  "install.archive.nothingAdded": "No files added.",
   "install.archive.detect.resources": "Mod resources found. Keep them together.",
   "install.archive.detect.standalone": "Mod files found inside.",
   "install.archive.detect.mixed": "Mixed contents. Check the files, then choose.",
