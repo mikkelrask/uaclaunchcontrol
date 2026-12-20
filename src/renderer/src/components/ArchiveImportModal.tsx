@@ -476,22 +476,23 @@ export function ArchiveImportModal({
   // Guard against render with null scanResult (can happen during close transition)
   if (!scanResult) return null
 
-  const detectionText = keepOnly
-    ? t('install.archive.noStandaloneFiles', 'No standalone mod files to unpack.')
-    : {
-        resources: t(
-          'install.archive.detect.resources',
-          'Mod resources found. Keep them together.'
-        ),
-        standalone: t('install.archive.detect.standalone', 'Mod files found inside.'),
-        mixed: t('install.archive.detect.mixed', 'Mixed contents. Check the files, then choose.'),
-        rar: t('install.archive.detect.rar', 'RAR files must be unpacked.'),
-        rarResources: t(
-          'install.archive.detect.rarResources',
-          'Resource package. This RAR needs manual setup.'
-        ),
-        empty: t('install.archive.detect.empty', 'No mod files detected. Check the contents.')
-      }[detection?.reason ?? 'mixed']
+  const detectionText =
+    keepOnly && detection?.mode !== 'archive'
+      ? t('install.archive.noStandaloneFiles', 'No standalone mod files to unpack.')
+      : {
+          resources: t(
+            'install.archive.detect.resources',
+            'Mod resources found. Keep them together.'
+          ),
+          standalone: t('install.archive.detect.standalone', 'Mod files found inside.'),
+          mixed: t('install.archive.detect.mixed', 'Mixed contents. Check the files, then choose.'),
+          rar: t('install.archive.detect.rar', 'RAR files must be unpacked.'),
+          rarResources: t(
+            'install.archive.detect.rarResources',
+            'Resource package. This RAR needs manual setup.'
+          ),
+          empty: t('install.archive.detect.empty', 'No mod files detected. Check the contents.')
+        }[detection?.reason ?? 'mixed']
 
   return (
     <Dialog open={open} onOpenChange={(next) => !importing && onOpenChange(next)}>

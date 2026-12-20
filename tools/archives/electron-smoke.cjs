@@ -286,20 +286,29 @@ app.whenReady().then(async () => {
         [
           'Project-Malice-main/ACS/GetActorZDist.lmp',
           'Project-Malice-main/Actors/Monsters/Demon.txt',
-          'Project-Malice-main/ZSCRIPT'
+          'Project-Malice-main/ZSCRIPT.txt'
         ]
       )
       await expectMode('archive')
       assert(await evaluate(`document.querySelector('${radio('extract')}').disabled`))
       assert(
         (await evaluate(`document.querySelector('${dialog}').textContent`)).includes(
-          'No standalone mod files to unpack.'
+          'Mod resources found. Keep them together.'
         )
       )
       await capture(`keep-only-${extension}`)
       const imported = await importFile('/api/mod-files/catalog')
       assert.equal(imported.filePath, fixture.path)
     }
+
+    await open('unknown-package.zip', [], ['Unknown/files.bin'])
+    await expectMode('archive')
+    assert(
+      (await evaluate(`document.querySelector('${dialog}').textContent`)).includes(
+        'No standalone mod files to unpack.'
+      )
+    )
+    await cancel()
 
     await open('mixed.zip', ['mod.wad'], ['unknown.bin'])
     assert.equal(
@@ -322,7 +331,12 @@ app.whenReady().then(async () => {
     await importFile('/api/mod-files/archive-import')
 
     await open('wrapped.zip', ['Download/maps/MAP01.wad'], ['Download/ZSCRIPT'])
-    assert(await evaluate(`document.querySelector('${confirm}').disabled`))
+    await expectMode('archive')
+    assert(
+      (await evaluate(`document.querySelector('${dialog}').textContent`)).includes(
+        'Mod resources found. Keep them together.'
+      )
+    )
     assert(
       !(await evaluate(`document.querySelector('${dialog}').textContent`)).includes('Recommended')
     )
