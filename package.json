@@ -39,6 +39,7 @@
     "protocols:smoke": "electron tools/protocols/electron-smoke.cjs",
     "header:smoke": "electron tools/header/electron-smoke.cjs",
     "libraries:smoke": "electron tools/libraries/electron-smoke.cjs",
+    "archives:smoke": "electron tools/archives/electron-smoke.cjs",
     "configs:smoke": "electron tools/protocols/config-smoke.cjs",
     "configs:smoke:dev": "node tools/protocols/development-smoke.cjs"
   },
