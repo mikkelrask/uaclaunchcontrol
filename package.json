@@ -42,7 +42,7 @@
     "archives:smoke": "electron tools/archives/electron-smoke.cjs",
     "configs:smoke": "electron tools/protocols/config-smoke.cjs",
     "configs:smoke:dev": "node tools/protocols/development-smoke.cjs",
-    "check": "npm run lint && npm test && npm run build"
+    "check": "npm run lint && npm test && node --test tools/operations/*.test.mjs && npm run build"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
