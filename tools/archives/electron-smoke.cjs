@@ -224,6 +224,9 @@ app.whenReady().then(async () => {
 
     await open('standalone.zip', ['mod.pk3'], ['readme.txt'], true)
     await expectMode('extract')
+    assert(
+      !(await evaluate(`document.querySelector('${dialog}').textContent`)).includes('Recommended')
+    )
     await capture('unpack-recommended')
     const extracted = await importFile('/api/mod-files/archive-import')
     assert.equal(extracted.tempDir, fixture.scan.tempDir)
@@ -240,6 +243,9 @@ app.whenReady().then(async () => {
 
     await open('resources.zip', ['maps/MAP01.wad'], ['ZSCRIPT', 'textures/wall.png'])
     await expectMode('archive')
+    assert(
+      !(await evaluate(`document.querySelector('${dialog}').textContent`)).includes('Recommended')
+    )
     await click(`${dialog} summary`)
     assert(
       (await evaluate(`document.querySelector('${dialog} details').textContent`)).includes(

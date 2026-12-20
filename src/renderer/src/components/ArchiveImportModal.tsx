@@ -577,11 +577,6 @@ export function ArchiveImportModal({
                           {mode === 'extract'
                             ? t('install.archive.unpackFiles', 'Unpack files')
                             : t('install.archive.keepIntact', 'Keep archive intact')}
-                          {detection?.mode === mode && !disabled && (
-                            <span className="text-xs text-accent-highlight">
-                              {t('install.archive.recommended', 'Recommended')}
-                            </span>
-                          )}
                         </span>
                         <span className="block text-xs text-app-muted">
                           {mode === 'extract'
