@@ -259,7 +259,7 @@ describe('linked libraries on real files', () => {
     await fs.remove(path.join(root, 'Temporary.pk3'))
     const tempDir = path.join(fixtureHome, 'restore-archive')
     await fs.outputFile(path.join(tempDir, 'Temporary.pk3'), 'archive restore content')
-    const [restored] = await storage.importArchiveFiles(tempDir, [
+    const result = await storage.importArchiveFilesWithCleanup(tempDir, [
       {
         tempPath: path.join(tempDir, 'Temporary.pk3'),
         name: 'Ignore new metadata',
@@ -267,6 +267,8 @@ describe('linked libraries on real files', () => {
         loadOrder: {}
       }
     ])
+    const [restored] = result.files
+    expect(result).toMatchObject({ addedCount: 0, existingCount: 0, restoredCount: 1 })
     expect(restored.id).toBe(file.id)
     expect(restored.version).toBe('1.2')
     expect(restored.category).toBe('gameplay')

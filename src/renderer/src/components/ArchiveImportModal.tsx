@@ -1,7 +1,7 @@
 import { getCategoryLabel } from '@/lib/i18n/catalog-labels'
-import { T, useTranslate } from '@tolgee/react'
+import { useTranslate } from '@tolgee/react'
 import { getTranslate } from '@/lib/i18n'
-import { Fragment, useEffect, useState, useRef } from 'react'
+import { Fragment, useEffect, useState, useRef, useMemo } from 'react'
 import { Archive, Upload, GripVertical } from 'lucide-react'
 import type { ArchiveScanResult } from '@/types/archiveImport'
 import {
@@ -25,6 +25,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useFileReorder } from '@/hooks/useFileReorder'
 import { deriveFileType } from '@/lib/install/parsers'
 import { getArchiveExtension } from '@shared/archive'
+import { detectArchiveImport, type ArchiveImportMode } from '@shared/archive-detection'
 import { api, type IRegistryMod } from '@/api'
 import { formatRegistryName, pickRegistryDownloadUrl } from '@shared/registry-metadata'
 import { REGISTRY_API_URL } from '@shared/registry-config'
@@ -32,6 +33,7 @@ import { CATEGORIES } from '@shared/categories'
 import type { ModDownloadRegistryMeta } from '@shared/modDownload'
 import type { IModFile } from '@shared/schema'
 import { withProtocolOffer } from '@/components/catalog/importNotification'
+import { archiveImportNotification } from '@/lib/install/archiveImportNotification'
 import { ImportCleanupCheckbox } from '@/components/catalog/ImportCleanupCheckbox'
 import { useImportCleanup } from '@/hooks/useImportCleanup'
 import type { SourceCleanupResult } from '@shared/schema'
@@ -87,11 +89,20 @@ export function ArchiveImportModal({
   registryMeta
 }: ArchiveImportModalProps): React.ReactElement | null {
   const { t } = useTranslate('desktop')
+  const archiveExt = getArchiveExtension(archiveFilePath || '')
+  // ZIP and 7z can be loaded as mods; RAR always requires extraction.
+  const canImportAsIs = archiveExt === 'zip' || archiveExt === '7z'
+  const keepOnly = canImportAsIs && scanResult?.supported.length === 0
 
   const { toast } = useToast()
   const [fileMeta, setFileMeta] = useState<FileMeta[]>([])
   const [importing, setImporting] = useState(false)
-  const [importAsArchive, setImportAsArchive] = useState(false)
+  const [importMode, setImportMode] = useState<ArchiveImportMode | null>(null)
+  const importAsArchive = importMode === 'archive'
+  const detection = useMemo(
+    () => (scanResult ? detectArchiveImport(archiveFilePath || '', scanResult) : null),
+    [scanResult, archiveFilePath]
+  )
   const [importName, setImportName] = useState('')
   const [importVersion, setImportVersion] = useState('')
   const [importUrl, setImportUrl] = useState('')
@@ -161,6 +172,7 @@ export function ArchiveImportModal({
 
   // ── Init fileMeta from scan result ──
   useEffect(() => {
+    let active = true
     if (scanResult?.supported) {
       const initial = scanResult.supported.map((f) => ({
         tempPath: f.tempPath,
@@ -200,6 +212,7 @@ export function ArchiveImportModal({
           const f = scanResult.supported[i]
           if (!f.hashValue) continue
           const { data } = await doRegistryLookup(f.hashValue)
+          if (!active) return
           if (data) {
             updates.push({
               index: i,
@@ -228,11 +241,23 @@ export function ArchiveImportModal({
       }
       doLookups()
     }
+    return () => {
+      active = false
+    }
   }, [scanResult, registryMeta])
 
-  // Reset the as-is form when the modal opens with a new scan
+  // Apply local advice once per scan, including packages with no standalone files.
+  // Later metadata lookups must not change the user's import choice.
   useEffect(() => {
-    if (open && scanResult?.supported?.[0]) {
+    if (open && scanResult) {
+      const extractionOnly = archiveExt === 'rar' && detection?.reason !== 'rarResources'
+      const defaultMode = keepOnly ? 'archive' : (detection?.mode ?? null)
+      setImportMode(!archiveFilePath || extractionOnly ? 'extract' : defaultMode)
+    }
+  }, [open, scanResult, archiveFilePath, archiveExt, detection, keepOnly])
+
+  useEffect(() => {
+    if (open && scanResult) {
       const pathParts = (archiveFilePath || '').split(/[\\/]/)
       const lastPart = pathParts.pop() || ''
       const defaultName = lastPart.replace(/\.[^.]+$/, '')
@@ -241,21 +266,22 @@ export function ArchiveImportModal({
       setImportUrl(registryMeta?.url ?? '')
       setImportHash('')
       setImportCategory(registryMeta?.category ?? '')
-      setImportAsArchive(false)
     }
   }, [open, scanResult, archiveFilePath, registryMeta])
 
-  // ── Registry lookup for the archive-as-is checkbox when it is toggled ──
+  // ── Existing metadata lookup for the archive when keeping it intact ──
   useEffect(() => {
-    if (!importAsArchive || !archiveFilePath) return
+    if (!open || !importAsArchive || !archiveFilePath) return
+    let active = true
 
     const doLookup = async (): Promise<void> => {
       try {
         const hash = await api.computeHash(archiveFilePath)
+        if (!active) return
         setImportHash(hash)
         if (!hash) return
         const { data } = await doRegistryLookup(hash)
-        if (data) {
+        if (active && data) {
           if (data.family_name)
             setImportName(formatRegistryName(data.family_name, data.display_name))
           if (data.version) setImportVersion(data.version)
@@ -268,7 +294,10 @@ export function ArchiveImportModal({
       }
     }
     doLookup()
-  }, [importAsArchive, archiveFilePath])
+    return () => {
+      active = false
+    }
+  }, [open, importAsArchive, archiveFilePath, scanResult?.tempDir])
 
   const handleMetaChange = (
     index: number,
@@ -294,7 +323,7 @@ export function ArchiveImportModal({
   const handleImport = async (): Promise<void> => {
     const { t } = getTranslate('desktop')
 
-    if (!scanResult || !cleanup.ready) return
+    if (!scanResult || !cleanup.ready || !importMode) return
     setImporting(true)
 
     try {
@@ -417,14 +446,7 @@ export function ArchiveImportModal({
 
         toast(
           withProtocolOffer(
-            {
-              title: 'SYSTEM: archive_extracted',
-              description: t(
-                'install.archive.importComplete',
-                '{count, plural, one {# file added to catalog.} other {# files added to catalog.}}',
-                { count: filesToImport.length }
-              )
-            },
+            archiveImportNotification(importResult),
             completedFiles,
             offerProtocol,
             sourceCleanup
@@ -450,13 +472,26 @@ export function ArchiveImportModal({
   const skippedCount = scanResult?.skipped?.length ?? 0
   const batName = scanResult?.batFiles?.fileName
   const archiveBaseName = (archiveFilePath || '').split(/[\\/]/).pop() || ''
-  const archiveExt = getArchiveExtension(archiveFilePath || '')
-  // Source ports read .zip and .7z archives directly; .rar is not a loadable
-  // mod format, so those downloads can only be unpacked.
-  const canImportAsIs = archiveExt === 'zip' || archiveExt === '7z'
 
   // Guard against render with null scanResult (can happen during close transition)
   if (!scanResult) return null
+
+  const detectionText = keepOnly
+    ? t('install.archive.noStandaloneFiles', 'No standalone mod files to unpack.')
+    : {
+        resources: t(
+          'install.archive.detect.resources',
+          'Mod resources found. Keep them together.'
+        ),
+        standalone: t('install.archive.detect.standalone', 'Mod files found inside.'),
+        mixed: t('install.archive.detect.mixed', 'Mixed contents. Check the files, then choose.'),
+        rar: t('install.archive.detect.rar', 'RAR files must be unpacked.'),
+        rarResources: t(
+          'install.archive.detect.rarResources',
+          'Resource package. This RAR needs manual setup.'
+        ),
+        empty: t('install.archive.detect.empty', 'No mod files detected. Check the contents.')
+      }[detection?.reason ?? 'mixed']
 
   return (
     <Dialog open={open} onOpenChange={(next) => !importing && onOpenChange(next)}>
@@ -479,16 +514,18 @@ export function ArchiveImportModal({
                   : t('install.archive.importArchive2', 'import archive')}
               </DialogTitle>
               <DialogDescription className="text-xs font-semibold font-mono text-app-muted uppercase tracking-widest opacity-80">
-                {importAsArchive
-                  ? t(
-                      'install.archive.importTheArchiveAsASingleModFile',
-                      'Import the archive as a single mod file'
-                    )
-                  : t(
-                      'install.archive.filesToImport',
-                      '{count, plural, one {# file to import} other {# files to import}}',
-                      { count: supportedCount }
-                    )}
+                {!importMode && canImportAsIs
+                  ? t('install.archive.chooseMethod', 'Choose how to import.')
+                  : importAsArchive
+                    ? t(
+                        'install.archive.importTheArchiveAsASingleModFile',
+                        'Import the archive as a single mod file'
+                      )
+                    : t(
+                        'install.archive.filesToImport',
+                        '{count, plural, one {# file to import} other {# files to import}}',
+                        { count: supportedCount }
+                      )}
                 {!importAsArchive && skippedCount > 0
                   ? t('install.archive.skipped', ' · {skippedCount} skipped', {
                       skippedCount: String(skippedCount)
@@ -506,34 +543,68 @@ export function ArchiveImportModal({
 
         {/* ── Body ── */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* ── Import-as-is checkbox (hidden for .rar — source ports can't load .rar) ── */}
           {archiveFilePath && canImportAsIs && (
-            <label className="flex items-center gap-2 p-2 rounded border border-app bg-app-secondary/50 cursor-pointer hover:bg-app-secondary transition-colors">
-              <input
-                type="checkbox"
-                checked={importAsArchive}
-                onChange={(e) => setImportAsArchive(e.target.checked)}
-                className="w-4 h-4 accent-accent-highlight"
-              />
-              <span className="text-sm font-medium text-app-primary">
-                <T
-                  ns="desktop"
-                  keyName="install.archive.importAsIs"
-                  defaultValue={'Import {span} as is'}
-                  params={{
-                    span: <span className="font-mono text-accent-highlight">{archiveBaseName}</span>
-                  }}
-                />
-              </span>
-              <span className="text-xs text-app-muted ml-auto">
-                <T
-                  ns="desktop"
-                  keyName="install.archive.sourcePortsLoadFilesAsMods"
-                  defaultValue={'(source ports load .{archiveExt} files as mods)'}
-                  params={{ archiveExt: archiveExt }}
-                />
-              </span>
-            </label>
+            <fieldset
+              className="space-y-2"
+              disabled={importing}
+              aria-describedby="archive-detection-hint"
+            >
+              <legend className="text-sm font-semibold text-app-primary">
+                {t('install.archive.importMethod', 'Import method')}
+              </legend>
+              <p id="archive-detection-hint" className="text-xs text-app-muted">
+                {detectionText}
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(['extract', 'archive'] as const).map((mode) => {
+                  const disabled = mode === 'extract' && fileMeta.length === 0
+                  return (
+                    <label
+                      key={mode}
+                      className={`flex items-start gap-2 rounded-md border p-3 ${
+                        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      } ${
+                        importMode === mode
+                          ? 'border-accent-highlight bg-accent-highlight/10'
+                          : 'border-app bg-app-secondary/50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="archive-import-method"
+                        value={mode}
+                        checked={importMode === mode}
+                        disabled={disabled}
+                        onChange={() => setImportMode(mode)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-accent-highlight"
+                      />
+                      <span className="min-w-0 space-y-1">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-app-primary">
+                          {mode === 'extract'
+                            ? t('install.archive.unpackFiles', 'Unpack files')
+                            : t('install.archive.keepIntact', 'Keep archive intact')}
+                        </span>
+                        <span className="block text-xs text-app-muted">
+                          {mode === 'extract'
+                            ? t('install.archive.unpackHint', 'Add the mod files inside.')
+                            : t('install.archive.keepHint', 'Add the archive as one mod.')}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              {importMode === 'extract' && detection?.mode === 'archive' && (
+                <p className="text-xs text-yellow-500" role="status">
+                  {t('install.archive.unpackWarning', 'Unpacking may leave required files behind.')}
+                </p>
+              )}
+            </fieldset>
+          )}
+          {archiveExt === 'rar' && detection?.reason === 'rarResources' && (
+            <p className="text-xs text-app-muted" role="status">
+              {detectionText}
+            </p>
           )}
 
           {importAsArchive ? (
@@ -606,8 +677,8 @@ export function ArchiveImportModal({
                 <div className="space-y-2">
                   <p className="text-xs text-app-muted italic">
                     {t(
-                      'install.archive.dragTheHandleToReorderTheOrderDeterminesEach',
-                      "Drag the handle to reorder. The order determines each file's position in the shared load order (shown in the # column). When a player adds any of these files to a protocol, all of them auto-load in this order."
+                      'install.archive.reorderHint',
+                      'Drag to reorder. Selected files will load together.'
                     )}
                   </p>
                   <div className="overflow-x-auto">
@@ -680,11 +751,11 @@ export function ArchiveImportModal({
                                   className="w-4 h-4 accent-accent-highlight"
                                 />
 
-                                <div className="text-sm truncate" title={f.fileName}>
+                                <div className="text-sm truncate" title={f.relativePath}>
                                   <span className="font-mono text-xs text-app-muted mr-1">
                                     [{f.fileType}]
                                   </span>
-                                  {f.fileName}
+                                  {f.relativePath}
                                   {f.isReferencedByBat && (
                                     <span className="ml-1 text-xs text-yellow-500">
                                       {t('install.archive.bat', '.bat')}
@@ -752,13 +823,28 @@ export function ArchiveImportModal({
                   <ul className="text-xs space-y-1">
                     {scanResult.skipped.map((s, i) => (
                       <li key={i} className="text-app-muted">
-                        <span className="font-mono">{s.fileName}</span> — {s.reason}
+                        <span className="font-mono">{s.relativePath}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
             </>
+          )}
+          {importAsArchive && (
+            <details className="text-xs text-app-muted">
+              <summary className="cursor-pointer">
+                {t('install.archive.contents', 'Archive contents')}
+              </summary>
+              <ul className="mt-2 max-h-40 overflow-auto space-y-1 font-mono">
+                {[...scanResult.supported, ...scanResult.skipped].map((file) => (
+                  <li key={file.relativePath} className="break-all">
+                    {file.relativePath}
+                  </li>
+                ))}
+                {scanResult.batFiles && <li>{scanResult.batFiles.relativePath}</li>}
+              </ul>
+            </details>
           )}
         </div>
 
@@ -784,9 +870,13 @@ export function ArchiveImportModal({
               {t('install.archive.cancel', 'Cancel')}
             </Button>
             <Button
+              data-testid="archive-import-confirm"
               onClick={handleImport}
               disabled={
-                importing || !cleanup.ready || (importAsArchive ? false : supportedCount === 0)
+                importing ||
+                !cleanup.ready ||
+                !importMode ||
+                (importAsArchive ? false : supportedCount === 0)
               }
               className="bg-accent-highlight hover:opacity-90 text-white"
             >

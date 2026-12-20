@@ -136,6 +136,10 @@ export interface SourceCleanupResult {
 
 export interface ArchiveImportResult {
   files: IModFile[]
+  /** Unique catalogue entries, not selected archive paths. Legacy responses omit counts. */
+  addedCount?: number
+  existingCount?: number
+  restoredCount?: number
   sourceCleanup?: SourceCleanupResult
 }
 

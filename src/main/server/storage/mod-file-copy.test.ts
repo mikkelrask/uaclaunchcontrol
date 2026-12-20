@@ -202,7 +202,7 @@ it('copies identical content once within one archive batch, even under different
   const second = path.join(extracted, 'Two.pk3')
   await fs.writeFile(first, 'duplicate archive bytes')
   await fs.writeFile(second, 'duplicate archive bytes')
-  const files = await storage.importArchiveFiles(
+  const result = await storage.importArchiveFilesWithCleanup(
     extracted,
     [first, second].map((tempPath) => ({
       tempPath,
@@ -211,8 +211,66 @@ it('copies identical content once within one archive batch, even under different
       loadOrder: {}
     }))
   )
+  const files = result.files
   expect(files[0].id).toBe(files[1].id)
+  expect(result).toMatchObject({ addedCount: 1, existingCount: 0, restoredCount: 0 })
   expect(await fs.readdir(filesDirectory)).toEqual(['One.pk3'])
+  expect(await storage.getModFileCatalog()).toHaveLength(1)
+})
+
+it('reports duplicate archive imports without claiming another catalogue addition', async () => {
+  const importCopy = async () => {
+    const input = await source('mod.pk3', 'same downloaded mod bytes')
+    return storage.importArchiveFilesWithCleanup(input.root, [
+      { tempPath: input.filePath, name: 'Mod', sidecarOnly: false, loadOrder: {} }
+    ])
+  }
+  const first = await importCopy()
+  const second = await importCopy()
+  expect(await storage.getModFileCatalog()).toHaveLength(1)
+  expect(second.files[0].id).toBe(first.files[0].id)
+  expect(first).toMatchObject({ addedCount: 1, existingCount: 0, restoredCount: 0 })
+  expect(second).toMatchObject({ addedCount: 0, existingCount: 1, restoredCount: 0 })
+})
+
+it('counts new and existing content once in a mixed archive', async () => {
+  const existing = await add('direct', 'Known.pk3', 'known bytes')
+  const extracted = await fs.mkdtemp(path.join(directory, 'mixed-'))
+  const names = ['Known.pk3', 'Known again.pk3', 'New.pk3', 'New again.pk3']
+  for (const [index, name] of names.entries())
+    await fs.writeFile(path.join(extracted, name), index < 2 ? 'known bytes' : 'new bytes')
+  const result = await storage.importArchiveFilesWithCleanup(
+    extracted,
+    names.map((name) => ({
+      tempPath: path.join(extracted, name),
+      name,
+      sidecarOnly: false,
+      loadOrder: {}
+    }))
+  )
+  expect(result).toMatchObject({ addedCount: 1, existingCount: 1, restoredCount: 0 })
+  expect(result.files.map((file) => file.id)).toEqual([
+    existing.id,
+    existing.id,
+    result.files[2].id,
+    result.files[2].id
+  ])
+  expect(await storage.getModFileCatalog()).toHaveLength(2)
+})
+
+it('reports one addition when identical archive imports finish concurrently', async () => {
+  const inputs = await Promise.all(
+    ['One.pk3', 'Two.pk3'].map((name) => source(name, 'same mod bytes'))
+  )
+  const results = await Promise.all(
+    inputs.map((input) =>
+      storage.importArchiveFilesWithCleanup(input.root, [
+        { tempPath: input.filePath, name: 'Mod', sidecarOnly: false, loadOrder: {} }
+      ])
+    )
+  )
+  expect(results.map((result) => result.addedCount).sort()).toEqual([0, 1])
+  expect(results.map((result) => result.existingCount).sort()).toEqual([0, 1])
   expect(await storage.getModFileCatalog()).toHaveLength(1)
 })
 

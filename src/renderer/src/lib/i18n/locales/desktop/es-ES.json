@@ -1,1 +1,18 @@
-{}
+{
+  "install.archive.detect.resources": "Recursos de mod detectados. Mantenlos juntos.",
+  "install.archive.detect.standalone": "Se encontraron archivos de mod dentro.",
+  "install.archive.detect.mixed": "Contenido mixto. Revisa los archivos y elige.",
+  "install.archive.detect.rar": "Los archivos RAR deben descomprimirse.",
+  "install.archive.detect.rarResources": "Paquete de recursos. Este RAR requiere configuración manual.",
+  "install.archive.detect.empty": "No se detectaron mods. Revisa el contenido.",
+  "install.archive.chooseMethod": "Elige cómo importar.",
+  "install.archive.importMethod": "Método de importación",
+  "install.archive.unpackFiles": "Descomprimir archivos",
+  "install.archive.keepIntact": "Mantener comprimido",
+  "install.archive.recommended": "Recomendado",
+  "install.archive.unpackHint": "Añade los archivos de mod del interior.",
+  "install.archive.keepHint": "Añade el archivo comprimido como un solo mod.",
+  "install.archive.unpackWarning": "Descomprimir puede dejar fuera archivos necesarios.",
+  "install.archive.reorderHint": "Arrastra para reordenar. Los archivos seleccionados se cargarán juntos.",
+  "install.archive.contents": "Contenido del archivo"
+}
